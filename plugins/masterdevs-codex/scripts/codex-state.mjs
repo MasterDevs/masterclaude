@@ -277,8 +277,11 @@ function init() {
     dataDir: ctx.dataDir,
     playbookDir,
     runDir,
-    requirementsPath: path.join(runDir, 'requirements.md'),
-    planPath: path.join(runDir, 'plan.md'),
+    // JSON, not prose: the review pages are rendered from these files (scripts/review-page.mjs), so
+    // the parent writes each agent's structured result once and nothing restates it.
+    requirementsPath: path.join(runDir, 'requirements.json'),
+    designPath: path.join(runDir, 'design.json'),
+    planPath: path.join(runDir, 'plan.json'),
     verifyLogPath: path.join(runDir, 'verify-log.md'),
     repoVerifyNotesPath: path.join(ctx.dataDir, 'runs', ctx.runKey, 'verify-repo-notes.md'),
     status: 'planning',

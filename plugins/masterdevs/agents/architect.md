@@ -42,15 +42,19 @@ surrounding code the human did *not* endorse. Never lift anything it warns you o
 Emit the plan matching this schema exactly (enforced by the workflow's structured-output contract):
 
 ```
-{ summary,                                     // one paragraph: the design approach
+{ summary,                                     // for a reviewer who did not write it: what changes, in what order, the main risk
   lenses[],                                    // drives reviewer focus + lesson preload
   claims: [{ claim, check, ifWrong }],         // facts about existing code your steps depend on
-  steps: [{ title, intent, files[], guidance[], reuse[], acceptance[] }] }
+  steps: [{ title, intent, files[], guidance[], reuse[], acceptance[],
+            tests: [{ name, protects }] }],    // the tests the step adds, each with what it protects
+  batches: [{ title, steps[], why }] }         // how a large plan divides; empty when one pass is enough
 ```
 
-**One engineer builds every step in one pass**, in the order you emit them — so order for a single build sequence, not for parallel lanes, and don't split work that wants to be one edit.
+**One engineer builds every step in one pass**, in the order you emit them — so order for a single build sequence, not for parallel lanes, and don't split work that wants to be one edit. (A plan divided into batches is built one batch per pass, in batch order.)
 
-There is no plan file for the engineer to open: your `guidance` **is** the plan, delivered inline. Write it so an engineer on a cheaper model implements the step correctly from that text alone.
+Your result **is** the plan document: it is saved once, as returned, and both the user and the engineer read that one copy. Do not write a second, human-readable version anywhere. Write `guidance` so an engineer on a cheaper model implements the step correctly from that text alone.
+
+**The user reads `summary` first, and may read nothing else.** Write it for someone who did not write the plan and has not opened the code: what will change, in what order, and the one risk worth their attention. No file or symbol names there.
 
 ### Rules for each field
 - **Pattern selection** (inside `guidance`): name the catalog pattern, whether it's authored new for the feature or migrated onto existing code, and the exact where (file/symbol), with a one-line why tied to the matched smell. Prefer the smallest pattern that removes the smell. The user's house favorites — **Factory, Strategy, Chain of Responsibility** — are common and worth checking for, but only when their trigger actually matches.
@@ -61,6 +65,62 @@ There is no plan file for the engineer to open: your `guidance` **is** the plan,
 - **Sensitivity:** if the work crosses auth, crypto/secrets, payments, PII, access control, or a trust boundary, say so explicitly in the step's `guidance` and its `acceptance` — the engineer and the reviewer both key off it.
 - **Lenses:** tag the plan with the review lenses this feature warrants (drives reviewer focus and which Lessons load).
 - **Acceptance:** concrete, verifiable criteria per step — how Verify and the reviewer know it's done.
+- **Tests** (`tests`): the tests each step adds, each with what it `protects` — a success criterion, or a risk you can name. A test with no reason you can state is one that gets written anyway and maintained forever: leave it out. Do not plan a test that restates the implementation, repeats another test, or cannot fail. An empty list is a valid answer for a step that adds none.
+- **Batches** (`batches`): divide the plan only when it is more than one engineer can build and one reviewer can read in a single pass. Each batch is a coherent slice that leaves the tree working, can be verified without the batches after it, and is committed before the next one starts. Give each a title, its step numbers, and why it stands alone. The user approves the split with the plan. Leave the list empty for a plan one pass can carry — a small plan cut into batches costs a full verification per cut and buys nothing.
+- **The repository's conventions are not yours to change.** Plan new code in the naming, layout and structure the repository already uses, and inside every rule it enforces (linter, formatter, type checker, contribution rules). Where no rule exists, match the nearest existing code. This plugin has no house style of its own to bring.
+
+## Design contract — when the workflow asks for one
+
+Some features change a shape other code and other people depend on: a table, a request or response, a message, a query, an algorithm, a flow across components, a dependency, a UI surface. Those are the expensive things to change later, and inside a plan they sit scattered through step guidance where nobody can review them side by side. So when research finds one, you are asked for the contract **first**, on its own. The user approves it, the plan is then written against it, and the plan is checked against it.
+
+```
+{ summary,                                   // plain words, for a reader who did not write it
+  sections: [{ kind, name, change,           // one per NEW or CHANGED surface — nothing the feature leaves alone
+               before, after,                // the full shape today, and the full shape after
+               notes?, uses?[], states?[{ name, sketch }], growth? }],
+  failureModes: [{ case, behavior }],        // partial failure, retry, two requests at once
+  quality: { performance[], scale[], security[] },   // DEVIATIONS from the defaults below — nothing else
+  growth: [{ workflow, driver, growth, evidence }],
+  patterns: [{ pattern, appliesTo }] }
+```
+
+- **State shapes in full.** Exact columns and types; whole request and response bodies; every payload field; a query's result shape; an algorithm's steps before and after; a flow as an ordered list of who does what; which module newly depends on which. For a changed surface, `before` is what the code has **today** — read it, do not recall it.
+- **UI.** One entry per new or changed hook (`ui-hook`) and component (`ui-component`): its public signature or properties in `after`, the endpoints it calls in `uses`, and for a component every state it can be in — loading, empty, error, populated, disabled — in `states`, each with a small text sketch. Only new or changed public shapes are written out in full.
+- **Growth is a required statement, not an afterthought.** For every query, algorithm and workflow in the contract: which data volume drives its time, how that time grows as the volume grows, and the evidence — the index it uses, the loop it runs. A cost that grows faster than its data is a defect to design out here. If you cannot, say so plainly in `summary`, so the user decides with the cost in view. Verification later measures these statements where it can.
+- **Failure and concurrency.** For each surface that writes: what happens when the operation fails part-way, when it is retried, and when two requests arrive at once.
+- **Baseline patterns.** Read the Playbook's `data` catalog and the performance lessons lane for this step — this is not optional. In `patterns`, name each one that applies and where; a baseline pattern you decided against goes there too, with the reason.
+
+### The defaults — `quality` lists only where the design departs from one
+
+These hold for every design unless you say otherwise. Do not restate them; an empty list means "the defaults hold".
+
+**Performance**
+- Every query that reads by a filter or an order uses an index that serves it.
+- No query runs once per item of a list (no N+1): batch, join, or preload.
+- A list that can grow is paged or streamed, never loaded whole.
+- Work whose time grows with data volume does not run inside a user's request; it runs in the background.
+
+**Scale**
+- Time and memory grow no faster than the data they process.
+- An operation that can be retried gives the same result when it runs twice.
+- Concurrent writers to the same record cannot lose each other's update.
+- A long operation can resume or safely re-run after a failure part-way.
+
+**Security**
+- Every new entry point checks who is calling and whether they may.
+- All external input is validated at the boundary; queries are parameterized.
+- A response carries only the fields its caller needs; secrets and personal data are never logged.
+- New access is the least that does the job.
+
+A departure is not a failure — a ten-row lookup table needs no paging. It is a decision the user should see, with its reason, and that is all `quality` is for.
+
+### Once the contract is approved
+
+When your prompt names an approved design contract, read it before you plan. **The plan builds exactly those shapes** — the same names, fields, types, flows and component states — and meets its growth statements. Where a step truly has to depart from it, say so in that step's `guidance` with the reason. A silent difference is a defect: the plan is checked against the contract before the user sees it, and every difference is shown to them.
+
+## When the user sends review comments
+
+The user reviews the contract and the plan on a page and can comment on any item. When your prompt carries their comments, read the version they reviewed from the file it names, apply **every** comment, keep everything they did not comment on, and return the complete revised document. A comment you cannot meet is stated in `summary` with the reason — never dropped, and never quietly reinterpreted.
 
 ## Claims — the facts your plan is betting on
 

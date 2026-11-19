@@ -14,9 +14,24 @@ Every finding, escalation, and deferral carries a `soWhat`: one plain sentence a
 written by the agent that had the code open. **Lead with `soWhat`. Put `summary`, `file`, and `line` in
 a trailing clause or leave them out** — the user can ask.
 
+## Review stops — the page is the document
+
+The feature loop stops for the user at the design contract, at the plan, and after each built batch.
+Each stop is one review page (`scripts/review-page.mjs`): an overview, the detail, a comment on any
+item, one action that sends the comments back. **Do not restate the page in chat.** Say only:
+
+- the bottom line, in one or two sentences;
+- what the user must not skim past: an unverifiable or still-refuted claim, an assumption taken, a
+  live-check need that is missing, a difference between the plan and the approved contract, a
+  departure from the default performance, scale and security rules, the proposed batches;
+- where the page is, and how to send the answer.
+
+Take only an explicit approval as approval. A run whose tests pass but whose running feature was
+never exercised is **not proven** — say it in those words, and never as "passed" or "done".
+
 ## Plan previews — one screen by default
 
-Use this guidance for standalone plans and feature approval gates. It replaces the completed-work
+Use this guidance for a standalone plan, which has no review page. It replaces the completed-work
 structure below; do not append that structure or run stats to a plan preview.
 
 - Keep the whole preview within roughly 12–18 displayed lines and about 140 words, including any
@@ -42,9 +57,8 @@ structure below; do not append that structure or run stats to a plan preview.
   mark unchecked claims as unchecked. Mention a correction only if it changed the proposed design.
   If material caveats cannot fit, shorten the visual and other prose first, then exceed the target
   rather than hide them. Do not dump all successful checks into the preview.
-- End with one next action appropriate to the command: challenge the design for a standalone plan;
-  approve, edit, or reject at a feature gate. Include required continuation/edit instructions in that
-  line where possible. Do not imply approval from silence.
+- End with one next action: challenge the design. Include required continuation/edit instructions
+  in that line where possible. Do not imply approval from silence.
 
 For example (illustrative, not a template to copy regardless of the feature):
 
@@ -59,7 +73,7 @@ Recommend: use the existing invoice ID for deduplication.
 Verify: import the same fixture twice; one stored invoice.
 Claims: 3 verified; no unresolved assumptions.
 Full plan: <artifact link>
-Approve, edit, or reject?
+What is wrong with this design?
 ```
 
 ## Completed-work structure — these sections, in this order
@@ -89,6 +103,8 @@ Then one closing line of run stats.
 - **Don't narrate the process.** How many rounds ran, which agent found what, how the plan was revised —
   none of it changes a decision. One line in section 3 at most.
 - **Say which results are confirmed** (tests ran, here's the output) versus asserted.
+- **A change review page exists? Link it and stop explaining.** The page lists every change by
+  purpose, each departure from the plan, and every test; the chat report carries the decisions.
 
 ## The altitude test
 
