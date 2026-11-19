@@ -145,7 +145,7 @@ try {
     }
 
     const shared = [...portable('masterdevs'), ...sharedSeeds(claudeSeeds)]
-    assert.equal(shared.length, 24,
+    assert.equal(shared.length, 25,
       'the shared list changed size — confirm the new file belongs in it, then update this count')
     for (const relative of shared) {
       const claude = fs.readFileSync(path.join(ROOT, 'plugins/masterdevs', relative))
