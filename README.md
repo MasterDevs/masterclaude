@@ -50,14 +50,16 @@ brief
   → Fact-check       does the plan's story about the code hold?
   → [ you approve ]
   ──────────────────────────────── run goes dark ────────────
-  → Implement     build the plan in one pass, tests alongside
-  → Refactor      clean up what the implementation introduced
+  → Implement     build the plan, in reviewable batches when large
+  → Refactor      clean up; run the repository's own tools
   → Verify ∥ Review   concurrently — both read-only
   → Iterate       another round ONLY for critical/high findings
   → Polish        batched minor fixes, applied once
 ```
 
 Each phase runs in a **fresh context** seeded only by the previous phase's terse artifact, so no agent inherits another's token bloat.
+
+You read three documents, each on one review page with the same format — overview, detail, a comment on any item, one action to send the comments back: the **design contract** (only when the feature changes a table, an API, a message, a query, an algorithm, a flow, a dependency or a UI surface), the **plan**, and the **change review** of each built batch. A run reports `passed` only when the running feature was exercised; tests alone give `not-proven`.
 
 ## Commands
 
@@ -67,6 +69,7 @@ Each phase runs in a **fresh context** seeded only by the previous phase's terse
 | `/masterdevs:refine <idea>` | Just the interview — turns a fuzzy idea into settled intent. Builds nothing. |
 | `/masterdevs:plan <ask>` | Just the design — a plan to argue with. Builds nothing. |
 | `/masterdevs:review` | Just the review panel over your current diff. No plan or loop needed. |
+| `/masterdevs:hygiene` | Run the repository's own lint, format, type and complexity tools on the files you changed. Never changes logic or weakens a test. |
 | `/masterdevs:playbook` | Curate what the agents have learned — promote, reject, or prune. |
 | `/masterdevs:roster` | Register a specialist reviewer into the review panel. |
 | `/masterdevs:gold` | Capture a curated example of good code, an abstraction, or a design — and send it to the public repo, your team's repo, or just this machine. The only way entries get there. |

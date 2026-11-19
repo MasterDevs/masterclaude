@@ -40,6 +40,24 @@ jobs:
       - name: Gold lane checks
         run: node scripts/gold-checks.mjs
 
+      # The status pane, the saved run documents, the review page and the repository-tools runner are
+      # each a script a user runs with no model in the loop, so each has its own model-free suite.
+      - name: Status pane scenarios
+        run: node scripts/run-status-scenarios.mjs
+
+      - name: Run document scenarios
+        run: node scripts/run-artifacts-scenarios.mjs
+
+      - name: Review page scenarios
+        run: node scripts/review-page-scenarios.mjs
+
+      - name: Hygiene scenarios
+        run: node scripts/hygiene-scenarios.mjs
+
+      # The Playbook's promotion gate decides what every future agent loads.
+      - name: Playbook scenarios
+        run: node scripts/playbook-scenarios.mjs
+
       # Entries ship to users, so a malformed one would teach every reader the wrong thing. Structure
       # is checked for every entry; the code an entry points at is checked only for entries captured in
       # THIS repository, since that is the only history a runner can see. `--repo-root .` is what

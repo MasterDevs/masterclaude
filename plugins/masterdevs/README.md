@@ -11,12 +11,13 @@ brief
   → Interview    ── YOU ARE HERE ──────────────────────────────────
   → Preflight       a real conversation: hypothesis + confidence, one
   → Refine          question at a time, restate with an explicit
-  → Plan            "Out of scope" and "Verify on" line, explicit yes.
-  → Fact-check      Then: is this checkout fit to work in, and does
-  → [ approve ]     the plan's story about the code actually hold?
+  → [ Design ]      "Out of scope" and "Verify on" line, explicit yes.
+  → Plan            Then: is this checkout fit to work in, what
+  → Fact-check      shapes will change, and does the plan's story
+  → [ approve ]     about the code actually hold?
   ─────────────────────────────────────────── run goes dark ───────
-  → Implement    build the plan in one pass, tests alongside
-  → Refactor     clean up what the implementation introduced
+  → Implement    build the plan (one batch at a time when it is large), tests alongside
+  → Refactor     clean up what the implementation introduced; run the repository's own tools
   → Verify ∥ Review    run concurrently — both read-only
        Verify    exercise the success criteria; failures route back to a fix agent
        Review    one combined reviewer (+ your roster) over the new code only
@@ -31,6 +32,18 @@ Two checks run in that same window, because both catch things the run can't rais
 - **Preflight** — is this checkout fit to start in? Feature branch, clean tree, not far behind the default branch, plus whatever the repo declares in `.masterdevs/preflight.json` (test-database freshness, migration collisions). It reports and recommends; it never fixes, because rebuilding a test database can break another session mid-run.
 - **Fact-check** — the Architect states the facts about the code its plan depends on (`claims`), each with the check that settles it. Those are run before you see the plan. Refuted claims go back for one revision; **unverifiable** ones surface at the gate, which is where "I'm assuming this and can't confirm it here" belongs. Measured on real runs, plans asserted three call sites where there were five, an attribute that only exists on IPv6, and four affected test files where there were roughly five hundred failing tests — all settleable by a grep.
 - **Criteria check** — can the success criteria be satisfied *at all*? It runs alongside the Architect, so it's free in wall clock. Two criteria that contradict, or a target correct code can never produce, **stop the run right there** and come back as a question. Verification is the most expensive phase in the system — 22% of an average run — and aimed at an impossible target it compounds: one real feature spent 5.8M tokens across two full loops on an acceptance number that *was* the bug being fixed, so nothing correct could ever match it.
+
+**Three documents, one review format.** What you read is never a wall of chat text. It is one page per stop — an overview first, the detail below, a comment box on every item, and one action that sends all your comments back:
+
+- **The design contract** — only when the feature changes a table, an API, a message, a query, an algorithm, a flow, a dependency or a UI surface. It states each changed shape in full, before and after, how time grows with data volume, and what happens on a failure or two requests at once. Performance, scale and security follow stated defaults; the page shows only the departures. You approve it before the plan is written, and the plan is then checked against it.
+- **The plan** — the steps, the tests each step adds and what each protects, the assumptions taken, what the live check needs, and — for a large plan — the proposed batches.
+- **The change review** — what was built, grouped by purpose, with the reason for each change, each departure from the plan, the diff command behind it, and every test with a checkbox to exclude it.
+
+Each agent's result is saved once (`requirements.json`, `design.json`, `plan.json`, `changes.json`) and the pages are rendered from those files, so no agent spends time writing a second, readable copy.
+
+**Large plans are built in batches.** The Architect proposes the split, you approve it with the plan, and each batch is verified and committed on its own. The next batch starts while you review the previous one. A comment either changes the batches still to come or reworks the one you reviewed — the run tells you which — and a comment marked *stop* halts the work in flight at once.
+
+**"Passed" means proven.** A run reports `passed` only when the tests pass **and** the running feature was exercised. What the live check needs is settled at the plan gate and prepared before the build starts. Tests pass but nothing was exercised → the run says `not-proven`. A database that is down or a missing credential is reported as an environment problem and stops the run; it is not sent to an engineer as a code defect.
 
 Once dark, agents have two channels for anything they notice and neither one interrupts you:
 
@@ -57,11 +70,12 @@ Priority hierarchy governing all generated code: **security > reliability/correc
 | `/masterdevs:refine <idea>` | Just the interview — turns a fuzzy idea into a settled intent. Builds nothing. |
 | `/masterdevs:plan <ask>` | Just the design — an implementation plan to argue with. Builds nothing. |
 | `/masterdevs:review` | Just the review panel, over your current diff. Doesn't need a plan or a loop. |
+| `/masterdevs:hygiene` | Run the repository's own lint, format, type and complexity tools on the files you changed. Applies only the tools' own fixes; never changes logic or weakens a test. |
 | `/masterdevs:playbook` | Review, promote, or prune staged pattern/lesson candidates — the only gate into promoted knowledge. |
 | `/masterdevs:roster` | Register a specialist reviewer (any installed plugin's agent) into the Review Panel. |
 | `/masterdevs:gold` | Capture a curated example of good code, an abstraction, or a design — and send it to the public repo, your team's repo, or just this machine. The only way entries get there. |
 
-The middle three are the loop's phases as standalone entry points. `/masterdevs:feature` is the front
+`refine`, `plan`, `review` and `hygiene` are the loop's phases as standalone entry points. `/masterdevs:feature` is the front
 door and the one to reach for by default; the others exist for when you want one phase without the rest —
 a review on hand-written code, or the thinking done today and the building later. They share the same
 protocols (`references/interview.md`, `references/reporting.md`), so the interview you get from
@@ -73,11 +87,11 @@ Routed per phase by what the phase actually demands:
 
 | Phase | Model | Why |
 |---|---|---|
-| Plan | `fable` | the one phase that reads the whole repo with the design in view; every later phase inherits its calls |
+| Design contract, Plan | `fable` | the one phase that reads the whole repo with the design in view; every later phase inherits its calls |
 | Implement, Review | `opus` | multi-file reasoning, adversarial judgment |
 | Refine, Refactor, Verify, Iterate, Polish | `sonnet` | bounded, mechanical, or already-specified work |
 
-**When a model runs out of usage credits.** An agent that gets no answer from its model makes the run say so instead of crashing. If the Plan gets no answer on `fable`, it is asked once more on `opus`. If a step the run cannot skip still gets no answer, the run stops and names that step; resume it later and the finished steps are reused. A check that never answered (a review, a verification) is listed in `agentFailures`, and the run cannot report `passed` while any are listed.
+**When a model runs out of usage credits.** An agent that gets no answer from its model makes the run say so instead of crashing. If the design contract or the Plan gets no answer on `fable`, it is asked once more on `opus`. If a step the run cannot skip still gets no answer, the run stops and names that step; resume it later and the finished steps are reused. A check that never answered (a review, a verification) is listed in `agentFailures`, and the run cannot report `passed` while any are listed.
 
 When a step crosses a sensitivity tripwire — auth, crypto/secrets, payments, PII, access control, trust boundaries — the Architect flags it in the plan so the engineer and reviewer both treat it as must-not-break.
 
@@ -142,36 +156,22 @@ Run unit tests …                                    5:12:03 PM
 - **One section per live agent.** Parallel Verify and Review agents each get their own section. A retry is a new section.
 - **Six lines per agent, newest at the bottom.** A new action enters at the bottom; once six are shown, the oldest leaves at the top. No new action means no new line. Long lines are cut, not wrapped.
 - **Lines come from what the agent actually did.** Each line uses the tool, the file name, and the agent's own short description of the call. Every agent is asked to describe each shell command in plain words, 10 or fewer. When one does not, the pane says what the command is doing from its shape (`Read files and search the code`, `Run tests`), never the command itself. Commands, code, prompts, and raw results are never shown. A line ending in `…` has not finished yet. A failed call says so, except a shell command that only looks around: its error usually means something it looked for is not there yet. Failed tests, checks and builds always show. The time at the right is when the action began, in local time, so a line that stays put says how long it has been running. A narrow pane leaves the time out.
-- **"(sampled)"** next to an agent means its tool calls could not be observed directly. The lines then come from the run record, checked every five seconds, so some actions may be missing.
 - **Time is honest.** A finished run shows its recorded duration. "Last progress" is the age of the newest recorded progress, not of the last redraw. A long quiet spell is reported as "no recorded progress", not as a stall. There is no percent complete.
-- **The ETA is a range from your past runs, in local time.** It takes past runs on this machine that reached the same phase, and shows when they usually finished: the middle time, then the range most of them fell in. A planning run shows "plan ready" instead. Fewer than three past runs means "ETA unknown". A run already past the usual range says so instead of guessing a new time. To learn these times, the pane reads only the timing of this machine's past runs, about once a day, and never shows anything else from them.
+- **The ETA is a range from your past runs, in local time, and it says how many runs it comes from.** It takes past runs on this machine that reached the same phase, and shows when they usually finished: the middle time, then the range most of them fell in. A planning run shows "plan ready" instead. Fewer than three past runs means "ETA unknown". A run already past the usual range says so instead of guessing a new time. To learn these times, the pane reads only the timing of this machine's past runs, about once a day, and never shows anything else from them.
 - **Only this session's run.** The pane never shows a run that another session started.
 - **Live from the start.** Claude Code writes a run's full record only when the run ends. While it runs, the pane reads the run's live journal instead.
-
-The 5-minute heartbeat line does not include the ETA.
 
 **Opening and closing**
 
 - Once this session has a run, a `MasterDevs · <phase> · <status>` button sits above the prompt. Press it to show or hide the pane.
 - Type `/masterdevs-status` to do the same at any time, even mid-turn.
-- When a run ends, the pane closes by itself: when the plan is ready for your approval, when the run has questions for you, and when the build loop is done. The result is in the chat. Once you approve and the build starts, it opens again. Reopen it with the button or `/masterdevs-status`, and it stays open.
+- When a run ends, the pane closes by itself: when the design contract or the plan is ready for your approval, when the run has questions for you, and when the build loop is done. The result is in the chat. Once you approve and the build starts, it opens again. Reopen it with the button or `/masterdevs-status`, and it stays open.
 - Close the pane yourself, with its close mark, the button, or `/masterdevs-status`, and it stays closed for the rest of this session. The button or `/masterdevs-status` opens it again.
 - On a narrow terminal (under 144 columns), Claude Code holds back a pane that opens by itself. The button or `/masterdevs-status` then shows it at once.
 
-### The 5-minute heartbeat
+### No status messages in the chat
 
-The heartbeat still runs. It works where the pane cannot, for example on a surface that does not show panes.
-
-A status line posts every ~5 minutes, and it exists for one purpose: letting you stop a run that is heading somewhere wrong. So it reports what the agents are actually doing, not that they are busy.
-
-```
-⏳ 2:47 PM PDT · Verify · verify:1.0 running commands (37 steps, 14m) · 41m total
-   review:reviewer:1 → review — high in pricing.py:900: The order total multiplies each line rate by the whole billing history
-```
-
-The first line is the live agent and what it last reached for; the second is what the previous agent found — a review finding with its file and line, the file list an implement pass touched, a plan conflict, a verification failure, or a criterion Verify has decided cannot be met at all. A stall shows as `⚠ no progress for 23m`, which usually means stuck rather than working.
-
-Run it yourself any time with `node scripts/run-status.mjs [runId]`.
+The pane is the status. The session posts nothing while a run is in flight, and speaks when the run returns. For a one-off status line outside the pane, run `node scripts/run-status.mjs [runId]`.
 
 ## Is it working?
 
@@ -182,6 +182,9 @@ costing quality — so it ships with the instruments to check it:
 node scripts/run-report.mjs           # unplanned stops per feature, from real runs
 node scripts/loop-scenarios.mjs       # control-flow regression test, free and instant
 node scripts/run-status-scenarios.mjs # status pane and status line model, free and instant
+node scripts/run-artifacts-scenarios.mjs  # saving each agent's result once, free and instant
+node scripts/review-page-scenarios.mjs    # the review page, free and instant
+node scripts/hygiene-scenarios.mjs        # the repository-tools runner, free and instant
 claude plugin test plugins/masterdevs # status pane inside an offline Claude Code host
 ```
 

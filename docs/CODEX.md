@@ -32,6 +32,14 @@ $masterdevs-review review the current diff
 
 These respectively interview without editing, create a repository-grounded plan without editing, and review the current diff without fixing it.
 
+To run the repository's own lint, format, type and complexity tools on the files you changed:
+
+```text
+$masterdevs-hygiene
+```
+
+It applies only the fixes those tools make themselves, and it never changes logic or weakens a test. Without a `.masterdevs/hygiene.json` in the repository it runs no tool; it lists the commands it found and asks before it writes that file.
+
 To capture one example worth copying into the Playbook's gold lane — and choose whether it stays on this machine, is committed beside your code, or is offered upstream as a pull request:
 
 ```text
@@ -46,13 +54,15 @@ For the full run:
 $masterdevs-feature add rate limiting to the public API
 ```
 
-MasterDevs interviews as needed, runs preflight, plans and fact-checks, then stops at the approval gate. Approve or correct the plan. To resume explicitly in the same or a new Codex session rooted at that repository, use:
+MasterDevs interviews as needed, runs preflight, and — when the feature changes a table, an API, a message, a query, an algorithm, a flow, a dependency or a UI surface — stops first with the design contract. It then plans and fact-checks, and stops at the approval gate.
+
+Each stop is one self-contained HTML page in the run directory: an overview, the detail, a comment box on every item. Codex cannot publish a page, so it opens the local file; press **Copy** on the page and paste the result into the chat. Approve or correct the plan. To resume explicitly in the same or a new Codex session rooted at that repository, use:
 
 ```text
 $masterdevs-feature continue with the approved plan
 ```
 
-After approval, mutating phases run serially. Independent verification and review work may run concurrently. The loop is capped at two implementation rounds, with at most two verification-fix attempts.
+After approval, mutating phases run serially. A large plan is built in the batches you approved: each batch is verified, committed, and shown on its own change review page, and the next batch starts while you read it. Independent verification and review work may run concurrently. The loop is capped at two implementation rounds, with at most two verification-fix attempts.
 
 ## Inspect run state
 
