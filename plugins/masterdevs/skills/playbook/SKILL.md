@@ -104,6 +104,35 @@ its **public** destination, so the scrub gate and the throwaway-clone rule are w
 Only a **promoted** row is eligible. A candidate has not passed the gate, and passing it is what modes 1
 and 2 above are for.
 
+### 7. Record a bug that escaped
+
+A defect found **after** a run finished — by the user, a reviewer, or production — got past every step
+of the loop. That is the strongest evidence the Playbook can get, and the loop cannot see it unless it
+is recorded here. Settle four things, each with your recommendation, and show them back before writing:
+
+| Field | Values |
+|---|---|
+| **What went wrong** | one sentence, in the user's words — no file or symbol names |
+| **Type** | `logic`, `edge-case`, `data`, `integration`, `concurrency`, `performance`, `security`, `ui`, `requirements`, `other` |
+| **The step that should have caught it** | `interview`, `design`, `plan`, `implement`, `tests`, `review`, `verify` — or `none` when no step reasonably could |
+| **The lesson** (optional) | the one rule that would have caught it, written so it applies to the next feature too — and the lane it belongs to (`correctness` by default) |
+
+On the user's yes:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/playbook.mjs --playbook-dir "$PLAYBOOK_DIR" --record-escape \
+  --type <type> --missed-by <step> --summary "<what went wrong>" [--lens <lane> --lesson "<the lesson>"]
+```
+
+It adds one line to `escapes.jsonl` and, with a lesson, **stages** it — never promotes it directly. A
+lesson a bug escaped past does not wait for a second sighting: the user confirmed it here, which is the
+gate's other half, so the next run's `--promote` loads it. Say that plainly, because it means the
+wording they approve is the wording every later agent reads. A lesson that only restates this one bug
+is not worth loading: leave `--lesson` off and record the bug alone.
+
+`--status` then shows where bugs got through, by step and by type. One entry proves little. A step
+whose count keeps growing is the step to improve — say so when you see it.
+
 ## Rules
 - **Never** promote without user confirmation unless a candidate has genuinely recurred ≥2 (and even then, show it before writing).
 - **Never** modify the shipped seeds under `${CLAUDE_PLUGIN_ROOT}` — only the data-dir Playbook.

@@ -981,14 +981,17 @@ check('scrub patterns — real leaks match, ordinary technical prose does not', 
   ]
 })
 
-check('playbook/SKILL.md — six modes, the gold lane fifth and upstream sixth', () => {
+check('playbook/SKILL.md — seven modes, the gold lane fifth, upstream sixth, an escaped bug seventh', () => {
   const text = skill('playbook/SKILL.md')
   const modes = text.split('\n').filter((l) => l.startsWith('### '))
   return [
-    [modes.length === 6, `expected six mode headings — found ${modes.length}`],
+    [modes.length === 7, `expected seven mode headings — found ${modes.length}`],
     [/gold/i.test(modes[4] || ''), `the fifth mode must be the gold lane — got '${modes[4] || '(none)'}'`],
     [/upstream/i.test(modes[5] || ''),
       `the sixth must send a promoted row upstream — got '${modes[5] || '(none)'}'`],
+    [/escaped/i.test(modes[6] || ''), `the seventh must record a bug that escaped — got '${modes[6] || '(none)'}'`],
+    // Recording a bug stages a lesson; it must go through the script, which never writes a promoted lane.
+    [/playbook\.mjs[^\n]*--record-escape/.test(text), 'mode 7 must record through playbook.mjs --record-escape'],
     [/gold\.mjs --validate/.test(text), 'mode 5 must shell out to the one detector'],
     // The promote format is prose here and code in playbook.mjs, so the column name can drift — and
     // did: this file said `| Name |` while every shipped catalog and the header the script writes said

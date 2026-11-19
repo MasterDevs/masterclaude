@@ -53,4 +53,14 @@ A learned row is worth more than one machine. When the user wants one shared, fo
 The gold lane is written only by `$masterdevs-gold`, and the two modes above are its only curation
 surface here.
 
-Report promoted, rejected, merged, and pruned entries by count and name.
+## Record a bug that escaped
+
+A defect found after a run finished got past every step of the loop. Record it, so the next run learns from it. Settle four things, each with a recommendation, and show them back before writing: what went wrong (one sentence, no file or symbol names); its type (`logic`, `edge-case`, `data`, `integration`, `concurrency`, `performance`, `security`, `ui`, `requirements`, `other`); the step that should have caught it (`interview`, `design`, `plan`, `implement`, `tests`, `review`, `verify`, or `none`); and, optionally, the one lesson that would have caught it and its lane (`correctness` by default).
+
+```
+node "$PLUGIN_ROOT/scripts/playbook.mjs" --playbook-dir "<playbookDir>" --record-escape --type <type> --missed-by <step> --summary "<what went wrong>" [--lens <lane> --lesson "<the lesson>"]
+```
+
+It adds one line to `escapes.jsonl` and, with a lesson, stages it — it never writes a promoted lane. A lesson a bug escaped past does not wait for a second sighting: the user confirmed it here, so the next `--promote` loads it into every later run. Tell the user that the wording they approve is the wording every later agent reads. Leave the lesson off when it only restates this one bug. `--status` shows where bugs got through, by step and by type.
+
+Report promoted, rejected, merged, pruned, and recorded entries by count and name.
