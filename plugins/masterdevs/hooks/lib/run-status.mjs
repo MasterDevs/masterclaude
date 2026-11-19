@@ -94,12 +94,14 @@ export const isRunning = (d) => RUNNING.has(d?.status)
 // The process status says whether anything still runs; `result.outcome` says what a finished run
 // asks of you. They are different questions and a pane that merges them misleads.
 const OUTCOME_TEXT = {
+  'awaiting-design-approval': 'design contract ready — waiting for your approval',
   'awaiting-plan-approval': 'plan ready — waiting for your approval',
   'needs-clarification': 'stopped — needs your answers before planning',
   blocked: 'BLOCKED — an agent hit a dead end',
   error: 'stopped on an error',
   'needs-attention': 'finished — needs your attention',
   passed: 'finished — verification passed',
+  'not-proven': 'finished — tests pass, the running feature was not checked',
 }
 export function lifecycle(d) {
   const status = typeof d?.status === 'string' ? d.status : 'unknown'
@@ -138,7 +140,10 @@ export function roleOf(label) {
   if (L.startsWith('refactor')) return 'REFACTORER'
   if (L.startsWith('iterate')) return 'TRIAGE'
   if (L === 'refine') return 'REFINER'
-  if (L === 'plan' || L === 'plan:revised') return 'ARCHITECT'
+  if (L === 'plan' || L === 'plan:revised' || L === 'design' || L === 'design:revised') return 'ARCHITECT'
+  if (L === 'check-contract') return 'CONTRACT CHECK'
+  if (L === 'prepare-live-check') return 'LIVE CHECK SETUP'
+  if (L === 'commit') return 'COMMIT'
   if (L === 'check-criteria') return 'CRITERIA CHECK'
   return 'AGENT'
 }
@@ -247,6 +252,7 @@ export function nextStages(d, phase) {
   const lc = lifecycle(d)
   if (lc.terminal) {
     if (lc.outcome === 'awaiting-plan-approval') return ['your approval', 'Implement', 'Refactor', 'Verify ∥ Review', 'Iterate', 'Polish (if needed)']
+    if (lc.outcome === 'awaiting-design-approval') return ['your approval', 'Plan', 'your approval']
     if (lc.outcome === 'needs-clarification') return ['your answers', 'Plan']
     return []
   }

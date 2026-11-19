@@ -5,24 +5,16 @@
 //   ETA ~5:40 PM (5:25 PM–6:10 PM, from 28 past runs)
 //   last progress 12s ago
 //   next: Iterate → another round (only if blocking findings) → Polish (if needed)
-//   review:security:1 → review — high in pricing.py:900: …
 //
 //   ENGINEER · implement:1                   ELAPSED 2m 14s
 //   Step 3 of 7 · Add the shortcut listener
-//   Read oil_pricing.py                         5:12:03 PM
-//   Run unit tests …                            5:12:41 PM
 //
-// Every line is cut to the body's width, so nothing wraps: an agent's section is exactly one header
-// plus at most six activity lines, however long the captions are.
+// Only where the run is, when it should end, and what that estimate rests on: a feed of each agent's
+// tool calls was noise beside those. Every line is cut to the body's width, so nothing wraps: an
+// agent's section is its header plus, when it marked one, the plan step it is on.
 
 import { duration, fit, mins } from './run-status.mjs'
-import { TAIL, entryText } from './activity.mjs'
 import { etaText, localClock } from './eta.mjs'
-
-// The time a line appeared, to the second, in the viewer's local time.
-export const localStamp = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
-// Below this width the time is dropped: the action matters more than when it began.
-const STAMP_MIN_WIDTH = 40
 
 const line = (text, tone = 'normal') => ({ text, tone })
 
@@ -34,30 +26,22 @@ function spread(left, right, width) {
   return `${l}${' '.repeat(Math.max(1, width - l.length - right.length))}${right}`
 }
 
-function sectionFor(agent, tails, samples, width, stamp, progress) {
-  const observed = agent.agentId && Array.isArray(tails?.[agent.agentId]) ? tails[agent.agentId] : []
-  const sampled = Array.isArray(samples?.[agent.key]) ? samples[agent.key] : []
-  const isSampled = observed.length === 0 && sampled.length > 0
-  const entries = (isSampled ? sampled : observed).slice(-TAIL)
-  const name = `${agent.role} · ${agent.label}${agent.retry ? ' (retry)' : ''}${isSampled ? ' (sampled)' : ''}`
+function sectionFor(agent, width, progress) {
+  const name = `${agent.role} · ${agent.label}${agent.retry ? ' (retry)' : ''}`
   const time = agent.elapsedMs == null ? 'unknown' : duration(agent.elapsedMs)
   // On a narrow pane the role matters more than the word "ELAPSED".
   const right = name.length + 9 + time.length <= width ? `ELAPSED ${time}` : time
-  const body = entries.map((x) => line(
-    Number.isFinite(x.at) && width >= STAMP_MIN_WIDTH ? spread(entryText(x), stamp(x.at), width) : fit(entryText(x), width),
-    x.state === 'failed' || x.state === 'denied' ? 'warn' : 'normal'))
-  if (body.length === 0) body.push(line(fit('no activity observed yet', width), 'dim'))
   const mark = agent.agentId ? progress?.[agent.agentId] : null
   const step = mark ? [line(fit(`${mark.kind === 'fix' ? 'Fix' : 'Step'} ${mark.step} of ${mark.of} · ${mark.title}`, width), 'title')] : []
-  return [line(spread(name, right, width), 'header'), ...step, ...body]
+  return [line(spread(name, right, width), 'header'), ...step]
 }
 
 // view: what the last refresh recorded (see register.js `refresh`).
 // rows: the body's height; sections that do not fit are counted, not squeezed.
-// clock, stamp: format epoch ms as a local time of day, to the minute and to the second (injected so
-// tests do not depend on the time zone).
+// clock: formats epoch ms as a local time of day, to the minute (injected so tests do not depend on
+// the time zone).
 // progress: step markers by agent id (see activity.mjs `progressOf`).
-export function paneLines({ view, tails, samples, progress = {}, width = 60, rows = 24, clock = localClock, stamp = localStamp }) {
+export function paneLines({ view, progress = {}, width = 60, rows = 24, clock = localClock }) {
   const w = Math.max(10, Math.floor(width))
   const out = []
   if (!view || view.kind === 'starting') return [line(fit('MasterDevs · looking for this session’s run…', w), 'dim')]
@@ -96,12 +80,11 @@ export function paneLines({ view, tails, samples, progress = {}, width = 60, row
   }
   if (facts.length) out.push(line(fit(facts.join(' · '), w), view.stale ? 'warn' : 'dim'))
   if (m.next.length) out.push(line(fit(`next: ${m.next.join(' → ')}`, w), 'dim'))
-  if (m.lastFinished?.headline) out.push(line(fit(`${m.lastFinished.label} → ${m.lastFinished.headline}`, w)))
 
   const sections = m.live.length
-    ? m.live.map((a) => sectionFor(a, tails, samples, w, stamp, progress))
+    ? m.live.map((a) => sectionFor(a, w, progress))
     : (m.lastFinished && lc.terminal
-      ? [sectionFor({ ...m.lastFinished, retry: false }, tails, samples, w, stamp, progress)]
+      ? [sectionFor({ ...m.lastFinished, retry: false }, w, progress)]
       : [])
   let room = Math.max(0, Math.floor(rows) - out.length)
   let shown = 0
@@ -111,7 +94,7 @@ export function paneLines({ view, tails, samples, progress = {}, width = 60, row
     const need = s.length + 1 + (remaining > 0 ? 1 : 0)
     if (need > room) {
       if (shown === 0 && room >= 3) {
-        // Not even one full section fits: keep its header and its NEWEST lines.
+        // Not even one full section fits: keep its header, and its step marker if there is room.
         const lines = Math.max(1, room - 2 - (remaining > 0 ? 1 : 0))
         out.push(line('', 'dim'), s[0], ...s.slice(1).slice(-lines))
         shown = 1

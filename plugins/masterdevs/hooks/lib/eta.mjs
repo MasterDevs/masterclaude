@@ -42,7 +42,7 @@ export function phaseStarts(d) {
 
 // A finished run worth learning from: it ran to its normal end (not killed, failed, or stopped early).
 // Runs that stopped early (a question for the user, a dead end) would pull the estimate short.
-const USABLE = new Set(['awaiting-plan-approval', 'passed', 'needs-attention'])
+const USABLE = new Set(['awaiting-plan-approval', 'passed', 'not-proven', 'needs-attention'])
 export function runSpans(d) {
   if (!d || d.workflowName !== 'masterdevs-feature-loop' || d.status !== 'completed') return null
   const outcome = lifecycle(d).outcome

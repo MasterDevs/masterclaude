@@ -395,15 +395,18 @@ describe('drawing', () => {
     }
   })
 
-  test('without correlated events, history is labeled sampled and shows no raw tool summary', async ($, on) => {
+  test('the record’s last tool is never drawn: no sampled history, no raw tool summary', async ($, on) => {
     const files: Files = { [`${PROJECT}/${SID}/workflows/wf_a.json`]: { text: record({ runId: 'r1', agents: [engineer] }) } }
     const w = world(on, { files })
     await start($)
     await w.clock.settle()
-    const text = (await paneText($, 80)).join('\n')
-    expect(text).toContain('(sampled)')
-    expect(text).toContain('Reading code')
+    const lines = await paneText($, 80)
+    const text = lines.join('\n')
+    expect(text).not.toContain('(sampled)')
+    expect(text).not.toContain('Reading code')
+    expect(text).not.toContain('no activity observed yet')
     expect(text).not.toContain('secrets.env')
+    expect(lines[lines.length - 1].startsWith('ENGINEER · implement:1')).toBe(true)
     expect(text).toContain('ETA unknown — needs 3 timed past runs, has 0')
   })
 
@@ -485,7 +488,7 @@ describe('plan steps', () => {
     const text = (await paneText($, 100)).join('\n')
     expect(text).toContain('MasterDevs · Implement · step 2 of 5 · running')
     expect(text).toContain('Step 2 of 5 · Add the shortcut listener')
-    expect(text).toContain('Start step 2 of 5')
+    expect(text).not.toContain('Start step')
     expect(text).not.toContain('progress/implement')
   })
 })
@@ -498,19 +501,19 @@ describe('tool observer', () => {
     expect((out as any).result).toBe('file body')
   })
 
-  test('an agent’s action shows the local time it began, which a later update keeps', async ($, on) => {
+  test('an agent’s ordinary calls draw nothing: no caption, no time, just its header', async ($, on) => {
     const w = world(on, { files: { [`${PROJECT}/${SID}/workflows/wf_a.json`]: { text: record({ runId: 'r1', agents: [engineer] }) } } })
     on('tool.call', () => ({ result: 'ok', text: 'ok' }))
     await start($)
     await w.clock.settle()
-    await w.clock.advance(3_000)
     await $.tool.call({ tool: 'Read', file_path: '/work/app/x.py', agentId: 'a-eng', tool_use_id: 'tu1' } as any)
+    await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Run unit tests', agentId: 'a-eng', tool_use_id: 'tu2' } as any)
     await w.clock.advance(5_000)
-    const at = new Date(T0 + 3_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
-    const row = (await paneText($, 80)).find((t) => t.startsWith('Read x.py')) || ''
-    expect(row.endsWith(at)).toBe(true)
-    expect(row.length).toBe(80)
-    const narrow = (await paneText($, 30)).find((t) => t.startsWith('Read x.py')) || ''
-    expect(narrow).toBe('Read x.py')
+    const lines = await paneText($, 80)
+    const text = lines.join('\n')
+    expect(text).not.toContain('x.py')
+    expect(text).not.toContain('Run unit tests')
+    expect(/\d{1,2}:\d{2}:\d{2}/.test(text)).toBe(false)
+    expect(lines[lines.length - 1].startsWith('ENGINEER · implement:1')).toBe(true)
   })
 })

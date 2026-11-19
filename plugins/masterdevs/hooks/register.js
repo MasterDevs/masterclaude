@@ -1,9 +1,9 @@
-// The live MasterDevs status pane: what each workflow agent of THIS session's run is doing, redrawn
-// every five seconds, with no model calls and no prompts.
+// The live MasterDevs status pane: where THIS session's run is, when it should end, and which plan step
+// each workflow agent is on, redrawn every five seconds, with no model calls and no prompts.
 //
-//   tool.call     notes each workflow agent's tool calls as they start and finish (observed history)
-//   clock.every   every 5s: re-read this session's run record, fold the notes in, redraw
-//   Pane          draws the run headline and one rolling six-line section per live agent
+//   tool.call     notes the plan step a workflow agent marks with a Write to its progress file
+//   clock.every   every 5s: re-read this session's run record, fold the marks in, redraw
+//   Pane          draws the run headline, its ETA, and a header plus step marker per live agent
 //   AbovePrompt   a MasterDevs button once this session has a run, which shows or hides the pane
 //   /masterdevs-status   shows or hides the pane now, at any width, even mid-turn
 //
@@ -16,7 +16,7 @@ import { read, update } from 'claude-code'
 import { selectRun, viewFor } from './lib/run-status.mjs'
 import { locateSessionDir, readSessionRuns } from './lib/run-source.mjs'
 import { addRuns, estimate, runSpans, scanPastRuns } from './lib/eta.mjs'
-import { caption, observeAll, progressOf, sample, stateOf } from './lib/activity.mjs'
+import { progressOf } from './lib/activity.mjs'
 import { paneLines } from './lib/status-pane.mjs'
 
 const PANE = 'masterdevs-status'
@@ -28,15 +28,12 @@ const PERIOD_MS = 5000
 // the wait between scans doubles from one minute to ten.
 const SCAN_FIRST_MS = 60000
 const SCAN_MAX_MS = 600000
-const MAX_PENDING = 500
 // Past runs' timing, for the ETA, kept across sessions in $.store. Seeded from this machine's past
 // records about once a day; each session also adds its own runs as they finish.
 const HISTORY_KEY = 'etaHistory'
 const HISTORY_RESCAN_MS = 24 * 60 * 60 * 1000
 
 const VIEW = { plugin: 'masterdevs', key: 'view' }
-const TAILS = { plugin: 'masterdevs', key: 'tails' }
-const SAMPLES = { plugin: 'masterdevs', key: 'samples' }
 const DISMISSED = { plugin: 'masterdevs', key: 'dismissed' }
 const AUTO_OPENED = { plugin: 'masterdevs', key: 'autoOpened' }
 const SESSION = { plugin: 'masterdevs', key: 'session' }
@@ -55,21 +52,14 @@ const TONE = {
 
 // Module variables reset on a hot reload; anything a drawing needs lives in $.state instead.
 let timer = null
-let pending = [] // tool observations not yet folded into $.state
 let launched = [] // masterdevs run ids the Workflow tool reported, not yet folded into $.state
 let stepped = [] // { agent, progress } step markers seen, not yet folded into $.state
-let seq = 0
 let inFlight = null // the refresh running now, so two never overlap
 let isInteractive = true
 const cache = new Map()
 let located = { sessionId: null, dir: null, scanAt: -Infinity, scanGap: SCAN_FIRST_MS }
 let history = null // { scannedAt, runs }, as stored under HISTORY_KEY
 let historyScan = null // the background seeding scan, while it runs
-
-function note(agent, obs) {
-  pending.push({ agent, obs })
-  if (pending.length > MAX_PENDING) pending = pending.slice(-MAX_PENDING)
-}
 
 async function configDir($) {
   const own = await $.env.get('CLAUDE_CONFIG_DIR')
@@ -151,15 +141,6 @@ async function registerCommand($) {
   })
 }
 
-// After a reload the stored histories keep their sequence numbers while this module's counter starts
-// over; continue above them, or new lines would sort above old ones or be dropped as already evicted.
-async function resumeSeq($) {
-  const stored = [await read($, TAILS), await read($, SAMPLES)]
-  for (const tails of stored) {
-    for (const list of Object.values(tails || {})) for (const x of list) seq = Math.max(seq, x.seq || 0)
-  }
-}
-
 // A new session id (a /clear, a resume) starts from nothing: no other session's run, history,
 // dismissal or auto-open carries over.
 async function bind($, sessionId) {
@@ -168,11 +149,8 @@ async function bind($, sessionId) {
   // The command was declared for the session that ended; declare it for this one too.
   if (bound !== undefined) await registerCommand($).catch(() => {})
   cache.clear()
-  pending = []
   await $.state.set(SESSION, sessionId)
   await $.state.set(VIEW, { kind: 'starting' })
-  await $.state.set(TAILS, {})
-  await $.state.set(SAMPLES, {})
   await $.state.set(DISMISSED, false)
   await $.state.set(AUTO_OPENED, null)
   await $.state.set(LAUNCHES, [])
@@ -217,16 +195,13 @@ async function poll($, force) {
     return
   }
   await bind($, sessionId)
-  const batch = pending
-  pending = []
-  if (batch.length) await update($, TAILS, (t) => observeAll(t, batch))
   const marks = stepped
   stepped = []
   if (marks.length) {
     await update($, PROGRESS, (p) => {
       const next = { ...(p || {}) }
       for (const { agent, progress } of marks) next[agent] = progress
-      // Bounded like the activity histories: the newest agents' marks are kept.
+      // Bounded: the newest 24 agents' marks are kept.
       return Object.fromEntries(Object.entries(next).slice(-24))
     })
   }
@@ -246,9 +221,6 @@ async function poll($, force) {
   let view = viewFor({ found, ...source, now })
   if (view.kind === 'run') {
     view = { ...view, eta: estimate(history?.runs, selectRun(source.records), now) }
-    seq += 1
-    const at = seq
-    await update($, SAMPLES, (s) => sample(s, view.model.live, at, undefined, now))
   }
   // The session may have changed while the files were read; never draw its old run over the new one.
   if ((await $.session.id().catch(() => null)) !== sessionId) return
@@ -285,7 +257,6 @@ export const register = (on) => {
   on('session.start', async ($, e, next) => {
     isInteractive = e.isInteractive !== false
     await registerCommand($)
-    await resumeSeq($)
     timer?.cancel()
     timer = $.clock.every(PERIOD_MS, () => {
       // A slow read skips this tick rather than queueing behind it.
@@ -340,24 +311,16 @@ export const register = (on) => {
       return result
     }
     if (!agent || !e.tool_use_id) return next(e)
-    const id = e.tool_use_id
-    const text = caption(e.tool, e)
+    // Only a step marker is kept; the pane shows no other trace of the call.
     const progress = progressOf(e.tool, e)
     if (progress) stepped.push({ agent, progress })
-    // When the line appeared, shown beside it: a line that stays put for minutes says since when.
-    const at = await $.clock.now().catch(() => null)
-    note(agent, { id, seq: ++seq, at, text, state: 'started' })
-    const result = await next(e)
-    note(agent, { id, seq: ++seq, at, text, state: stateOf(result, e.tool, e) })
-    return result
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     const lines = paneLines({
       view: await read($, VIEW),
-      tails: await read($, TAILS),
-      samples: await read($, SAMPLES),
       progress: await read($, PROGRESS),
       width: e.props.bodyColumns,
       rows: e.props.scroll?.bodyRows ?? 24,
