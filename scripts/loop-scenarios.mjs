@@ -1600,6 +1600,39 @@ scenarios.push(
   },
 )
 
+// ── structural review (on when the repository's harness config turns on `structure`) ──
+const SARGS = { ...LOOP_ARGS, pluginRoot: '/plugin', capabilities: { structure: true } }
+const STRUCTURE_RUN = 'node /plugin/scripts/structure.mjs diff --base HEAD'
+const noStructure = (prompts) => Object.values(prompts).every((p) => !p.includes('structure.mjs'))
+
+scenarios.push(
+  {
+    name: 'structure on — the reviewer maps the change by unit, high risk first, and still reads the code',
+    args: SARGS,
+    responder: qbuild,
+    expect: ({ result, prompts }) => [
+      [prompts['review:reviewer:1'].includes(STRUCTURE_RUN), 'the reviewer runs the structural diff'],
+      [/able to break callers, or as not in the plan, is a finding unless the plan justifies it/.test(prompts['review:reviewer:1']),
+        'a breaking or unplanned change is a finding'],
+      [/It is a map, not the review/.test(prompts['review:reviewer:1']), 'the map never replaces reading the code'],
+      [['implement:1', 'refactor:1', 'verify:1.0'].every((l) => !prompts[l].includes('structure.mjs')), 'only the reviewer uses it'],
+      [result.outcome === 'passed', `got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'structure off — no agent hears of it',
+    args: { ...SARGS, capabilities: {} },
+    responder: qbuild,
+    expect: ({ prompts }) => [[noStructure(prompts), 'with the flag off no prompt names the structure script']],
+  },
+  {
+    name: 'structure on without pluginRoot — treated as off, since the script cannot be named',
+    args: { ...SARGS, pluginRoot: undefined },
+    responder: qbuild,
+    expect: ({ prompts }) => [[noStructure(prompts), 'no prompt names a script it cannot find']],
+  },
+)
+
 // ── decision review (on when the repository's harness config turns on `decisions`) ──
 const RAW_DECISION = { id: 'D1', class: 'required', question: 'Where does an order total live?', why: 'w', existing: 'e',
   options: [{ id: 'A', summary: 'store it on the order row' }, { id: 'B', summary: 'compute it on read' }], recommended: 'A', evidence: [] }

@@ -154,6 +154,7 @@ const revs = (dir) => Object.fromEntries(JSON.parse(fs.readFileSync(path.join(di
 const stateOf = (dir) => Object.fromEntries(JSON.parse(fs.readFileSync(path.join(dir, 'decisions.json'), 'utf8')).decisions.map((e) => [e.id, e.state]))
 const decisionsApi = await import(DECISIONS)
 const decisionsPage = await import(path.join(ROOT, 'plugins/masterdevs/scripts/decisions-page.mjs'))
+const sharedPage = await import(path.join(ROOT, 'plugins/masterdevs/scripts/page.mjs'))
 
 const EVIDENCE = { schema: 'evidence/1', source: 'test', revision: 'abc123', testId: 'orders.test.js::totals',
   observation: 'total is 30 for two items', provenance: 'npm test', confidence: 'high' }
@@ -592,6 +593,10 @@ try {
     assert.deepEqual(data.decisions.map((d) => d.id), ['D1', 'D3', 'D4', 'D2', 'D5'])
     assert.deepEqual(decisionsPage.ordered([{ id: 'X', class: 'required', dependsOn: ['Y'] }, { id: 'Y', class: 'recommended' }])
       .map((d) => d.id), ['Y', 'X'], 'a foundation comes first even from a later class')
+    const flow = sharedPage.mermaidOf({ kind: 'flow', nodes: [{ id: 'a', url: 'https://example.test/a' }, { id: 'b', url: 'javascript:alert(1)' }],
+      edges: [{ from: 'a', to: 'b', inferred: true }] })
+    assert.match(flow, /-\.->/, 'an inferred link is drawn dashed')
+    assert.equal((flow.match(/ click /g) || []).length, 1, 'only an https address becomes a diagram link')
     decide(dir, 'page', '--standalone', '--out', path.join(dir, 'local.html'))
     assert.match(fs.readFileSync(path.join(dir, 'local.html'), 'utf8'), /^<!doctype html>[\s\S]*mermaid@10\.9\.1/)
   })

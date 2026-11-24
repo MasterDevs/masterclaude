@@ -226,7 +226,15 @@ When `capabilities.fitness` is true, run the repository's architecture rules onc
 node ${CLAUDE_PLUGIN_ROOT}/scripts/fitness.mjs run --run-dir "<RUN_DIR>" --since build --out "<RUN_DIR>/fitness.json"
 ```
 
-Exit 1 names each blocking rule in `blocking`. A blocking rule is never reported as passed, whatever the build's `outcome` says: present its evidence and `remediation` as needing the user. Records with `mandatory: false` are advice; list them in one line. Then report (Step 7).
+Exit 1 names each blocking rule in `blocking`. A blocking rule is never reported as passed, whatever the build's `outcome` says: present its evidence and `remediation` as needing the user. Records with `mandatory: false` are advice; list them in one line.
+
+When `capabilities.structure` is true, map what the build changed for the person who reviews it:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/structure.mjs diff --run-dir "<RUN_DIR>" --since build --out "<RUN_DIR>/structure"
+```
+
+It writes `structure.json`, `structure.html` and `structure.md` (for a pull request description). The repository's own extractors in `.masterdevs/extractors/` read the base and the head; with none, it lists files only and says so. Publish `structure.html` with the Artifact tool with `capabilities: {db: {}}` and give the link in the report. If the user sends a review from the page, read `responses/latest` with `ArtifactData`, save it as `RUN_DIR/structure/review.json`, and run `structure.mjs feedback --out "<RUN_DIR>/structure" --file "<RUN_DIR>/structure/review.json" --by "<the user>"`. Then report (Step 7).
 
 ### Fields that need you
 
@@ -254,5 +262,6 @@ Feature-run specifics on top of it:
 - **`suiteGreen` is the worktree fingerprint the full test suite last passed on.** It speaks only for the suite — `verifyPassed` covers the live criteria. Do not re-run the suite in this session (before a push, in a pre-push check, when asked "are the tests green?") without first recomputing the fingerprint and comparing: `IDX="$(mktemp -u)"; GIT_INDEX_FILE="$IDX" git add -A >/dev/null && GIT_INDEX_FILE="$IDX" git write-tree; rm -f "$IDX"` (leaves the worktree and real index untouched — stages into a throwaway index). Match → the suite result stands; say so instead of re-running. No match (new edits, a merge, a rebase) → a re-run is justified. A full suite is minutes of wall clock; re-running it on an unchanged tree was one of the largest measured time costs of this loop.
 - **Stats line:** wall clock, agents, `outputTokens`, `RUN_DIR`, and the **interruption count** for this feature — interview and plan gate included. That last number is the metric this design optimizes, so it belongs in every report.
 - **Decision review** (when it ran): the number of decisions a person answered and `reviewMinutes`, from `decisions.mjs check`. Those two numbers, not the plan's length, measure the review.
+- **Structural review** (when it ran): its headline lines, the link to the page, and every unit with risk `high`. Say what it could not see (`coverage.uncovered`, `coverage.failed`, `limitations`); never call a part unchanged that no extractor read.
 - Note pattern/lesson **candidates** were staged, not promoted — one clause, reviewable with `/masterdevs:playbook`.
 - **A bug found after this run is worth recording.** If the user later reports a defect in this feature, offer `/masterdevs:playbook` to record it with its type and the step that should have caught it — that record is what teaches the next run.

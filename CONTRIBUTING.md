@@ -58,6 +58,7 @@ node scripts/run-artifacts-scenarios.mjs # each agent's result saved once, from 
 node scripts/hygiene-scenarios.mjs       # the repository-tools runner and its test guard
 node scripts/playbook-scenarios.mjs      # promotion, and bugs recorded after a run
 node scripts/harness-scenarios.mjs       # capability flags, record shapes, execution record, protected files, patterns, architecture rules, decision review
+node scripts/structure-scenarios.mjs     # structural review: base and head extraction, renames, risk, units, diagrams, the page
 ```
 
 `loop-scenarios.mjs` runs the **real** `feature-loop.js` against a stubbed agent layer, so every branch

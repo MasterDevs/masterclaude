@@ -55,6 +55,9 @@ jobs:
       - name: Harness scenarios
         run: node scripts/harness-scenarios.mjs
 
+      - name: Structural review scenarios
+        run: node scripts/structure-scenarios.mjs
+
       # The Playbook's promotion gate decides what every future agent loads.
       - name: Playbook scenarios
         run: node scripts/playbook-scenarios.mjs

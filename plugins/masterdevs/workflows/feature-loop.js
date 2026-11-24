@@ -719,6 +719,16 @@ const FITNESS_RULE = fitnessOn
     `the plan, report it in \`escalations\` instead. A record with \`mandatory: false\` is advice: act on it only ` +
     `when the fix is small and inside your change. Never edit .masterdevs/ to make a rule pass.`
   : ``
+// Structure: the repository's extractors compare the commit the build started from with the worktree, and
+// group the change into review units. A map for the reviewer, never a substitute for reading the code.
+const structureOn = !!(input.capabilities && input.capabilities.structure) && !!input.pluginRoot
+const STRUCTURE_REVIEW_RULE = structureOn
+  ? `\n\nStructure: run \`node ${input.pluginRoot}/scripts/structure.mjs diff --base HEAD\` (it compares the ` +
+    `commit this build started from with the worktree; it writes only a cache inside .git). Take its units high ` +
+    `risk first. A change it marks as able to break callers, or as not in the plan, is a finding unless the plan ` +
+    `justifies it; cite the unit id and the source line it gives. It is a map, not the review: read the code it ` +
+    `points to, and treat inferred links and the files it says it cannot see as not yet read.`
+  : ``
 const FITNESS_VERIFY_RULE = fitnessOn
   ? `\n\nArchitecture rules: run \`${fitnessRun}\`. A record with \`mandatory: true\` and outcome "failed" is a ` +
     `failure: put its \`check\` and first evidence line in \`failures\`. Outcome "unavailable" or "error" on a ` +
@@ -1509,7 +1519,7 @@ while (startFrom !== 'quality' && iteration < MAX_ITERATIONS) {
         `the rest. Security, performance and correctness still cover the whole change.\n` : ``) +
       `Adversarial stance: report only defects that survive scrutiny. Stage any recurring-miss lesson to ` +
       `${playbookDir}/lessons/<lens>.candidates.md (never a promoted lane). Return findings.\n\n` +
-      SO_WHAT_RULE + PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + readOnlyRule,
+      SO_WHAT_RULE + PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + STRUCTURE_REVIEW_RULE + readOnlyRule,
       { label: `review:${r.name}:${iteration}`, phase: 'Review', agentType: r.agentType, model: r.model, schema: FINDINGS_SCHEMA }
     )
     if (!out) { noAnswer(`review:${r.name}:${iteration}`); return [] }

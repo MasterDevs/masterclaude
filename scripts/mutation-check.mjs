@@ -215,7 +215,7 @@ const MUTATIONS = [
   ['ignore the confirmed intent in Research',
     'const intent = input.intent || null', 'const intent = null'],
   ['drop the soWhat rule from the reviewer prompt',
-    'SO_WHAT_RULE + PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + readOnlyRule', 'PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + readOnlyRule'],
+    'SO_WHAT_RULE + PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + STRUCTURE_REVIEW_RULE', 'PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + STRUCTURE_REVIEW_RULE'],
   ['LOOSEN schema: soWhat no longer required on findings',
     "'summary', 'fix', 'soWhat'],", "'summary', 'fix'],"],
   ['LOOSEN schema: escalations lose soWhat',
@@ -313,9 +313,12 @@ const MUTATIONS = [
   ['a plan revision forgets the decisions', "PATTERNS_NOTE + PATTERNS_PLAN_RULE + DECISIONS_RULE,", "PATTERNS_NOTE + PATTERNS_PLAN_RULE,"],
   ['the build starts with decisions still open', "if (openDecisions.length) {", "if (false) {"],
   ['a required decision nobody answered does not stop the build', " || (!d.state && d.class === 'required')", ""],
-  ['the reviewer does not check the decisions', "PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + readOnlyRule", "PATTERNS_REVIEW_RULE + readOnlyRule"],
+  ['the reviewer does not check the decisions', "PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + STRUCTURE_REVIEW_RULE", "PATTERNS_REVIEW_RULE + STRUCTURE_REVIEW_RULE"],
   ['the build does not hear the decisions', "  (planDecisionList.length\n", "  (false\n"],
   ['the plan gate does not count the decisions', "decisions: decisionsOn ? (plan.decisions || []).reduce(", "decisions: false ? (plan.decisions || []).reduce("],
+  ['the structural review runs with the flag off', "const structureOn = !!(input.capabilities && input.capabilities.structure) && !!input.pluginRoot", "const structureOn = true"],
+  ['the structural review runs without a plugin root to find the script', "input.capabilities.structure) && !!input.pluginRoot", "input.capabilities.structure)"],
+  ['the reviewer does not read the structural review', "DECISIONS_REVIEW + STRUCTURE_REVIEW_RULE + readOnlyRule", "DECISIONS_REVIEW + readOnlyRule"],
   ['architecture rules run with the flag off', "const fitnessOn = !!(input.capabilities && input.capabilities.fitness)", "const fitnessOn = true"],
   ['architecture rules run without a plugin root to find the script', "&& !!input.pluginRoot\nconst fitnessRun", "\nconst fitnessRun"],
   ['agents that change code do not run the architecture rules', "const MUTATOR_RULES = TEST_SCOPE_RULE + FITNESS_RULE + CHANNELS", "const MUTATOR_RULES = TEST_SCOPE_RULE + CHANNELS"],
@@ -711,10 +714,39 @@ const DECISIONS_MUTATIONS = [
 
 const DECISIONS_PAGE_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/decisions-page.mjs')
 const DECISIONS_PAGE_MUTATIONS = [
-  ['agent text can close the data script', "const jsonForScript = (v) => JSON.stringify(v).replace(", "const jsonForScript = (v) => JSON.stringify(v); const unescaped = (v) => v.replace("],
-  ['an inferred part is not labelled in the diagram', "n && n.inferred ? ' inferred' : ''", "''"],
   ['a decision shows before the one it rests on', "arr(d.dependsOn).map((id) => byId.get(id)).filter(Boolean).sort((a, b) => rank(a) - rank(b)).forEach(visit)", "void 0"],
-  ['a standalone page does not load the diagram renderer', "if (!standalone) return body", "return body"],
+]
+
+// The page shell the decision and structural review pages share.
+const PAGE_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/page.mjs')
+const PAGE_MUTATIONS = [
+  ["agent text can close the data script", "export const jsonForScript = (v) => JSON.stringify(v).replace(", "export const jsonForScript = (v) => JSON.stringify(v); const unescaped = (v) => v.replace("],
+  ["an inferred part is not labelled in the diagram", "n && n.inferred ? ' inferred' : ''", "''"],
+  ["a standalone page does not load the diagram renderer", "if (!standalone) return page", "return page"],
+  ["an inferred link is drawn as a confirmed one", "e.inferred ? '-.->' : '-->'", "'-->'"],
+  ["a diagram link opens a non-https address", "if (/^https:\\/\\//.test(txt(n.url))) lines.push(", "if (txt(n.url)) lines.push("],
+]
+
+const STRUCTURE_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/structure.mjs')
+const STRUCTURE_MUTATIONS = [
+  ["a removed and an added part with the same body are not seen as a rename", "&& x.fingerprint === b.fingerprint &&", "&& false &&"],
+  ["a removed response field does not break", "(SHRINKS.includes(d.key) && arr(d.removed).length) ||", ""],
+  ["a new required parameter does not break", "(GROWS.includes(d.key) && arr(d.added).length) ||", ""],
+  ["a changed method or path does not break", "(FIXED.includes(d.key) && 'before' in d && d.before !== null) ||", ""],
+  ["a field made not nullable does not break", "(/^(null|nullable)$/.test(d.key) && d.before === true && d.after === false)", "false"],
+  ["a removed endpoint or table does not break", "(['api', 'data'].includes(category) && change === 'removed') ||", ""],
+  ["a security change is not high risk", "if (c.attrs.some((d) => SECURITY.test(d.key))) reasons.push('security')", "void 0"],
+  ["a change the plan does not name is not high risk", "if (c.design === 'unexpected' && c.category !== 'tests') reasons.push('not in the plan')", "void 0"],
+  ["test changes are not low risk", "const quiet = c.category === 'tests' ||", "const quiet ="],
+  ["a new link the plan does not name is not flagged", "r.unexpected = !!planned && r.change === 'added' && ends.some((e) => !planned.has(pathOf(e.ref)))", "r.unexpected = false"],
+  ["a snapshot from a failed extractor is cached", "snap.extractors.every((x) => x.outcome === 'passed')", "true"],
+  ["a cached snapshot is ignored", "try { return { ...JSON.parse(fs.readFileSync(file, 'utf8')), cached: true } } catch { /* rebuild it */ }", "void 0"],
+  ["a source link may use any scheme", "|| !/^https:\\/\\//.test(sourceUrl)", ""],
+  ["feedback with no reviewer is accepted", "if (!txt(by)) throw new UsageError('feedback needs --by <person>')", "void 0"],
+  ["feedback may name units the review does not have", "reviewed: arr(answer.reviewed).filter((id) => known.has(id))", "reviewed: arr(answer.reviewed)"],
+  ["limitations in unchanged files are reported", ".filter((l) => !l.ref || changedFiles.has(pathOf(l.ref)))", ""],
+  ["a file no extractor covers is not listed", "const uncovered = files.map((f) => f.file).filter((f) => !coveredBy(f))", "const uncovered = []"],
+  ["a protected file is not high risk", "risk: isProtected(f.file) ? 'high' : 'low'", "risk: 'low'"],
 ]
 
 const PLAYBOOK_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/playbook.mjs')
@@ -753,6 +785,8 @@ const TARGETS = [
   { name: 'fitness', src: FITNESS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: FITNESS_MUTATIONS },
   { name: 'decisions', src: DECISIONS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: DECISIONS_MUTATIONS },
   { name: 'decisions-page', src: DECISIONS_PAGE_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: DECISIONS_PAGE_MUTATIONS },
+  { name: 'page', src: PAGE_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: PAGE_MUTATIONS },
+  { name: 'structure', src: STRUCTURE_SRC, suite: 'scripts/structure-scenarios.mjs', mutations: STRUCTURE_MUTATIONS },
   { name: 'codex-state', src: STATE_SRC, suite: 'scripts/codex-state-scenarios.mjs', mutations: STATE_MUTATIONS },
   { name: 'codex-reviewer-roster', src: REVIEWER_ROSTER, suite: 'scripts/codex-state-scenarios.mjs', mutations: REVIEWER_ROSTER_MUTATIONS },
   { name: 'codex-architect-roster', src: ARCHITECT_ROSTER, suite: 'scripts/codex-state-scenarios.mjs', mutations: ARCHITECT_ROSTER_MUTATIONS },

@@ -287,6 +287,24 @@ export const CONTRACTS = {
     at: { type: 'string' },
     history: { type: 'array', required: true },
   },
+  // One of the repository's own structure extractors (`scripts/structure.mjs`): a command that writes the
+  // parts, links and limits it found in one revision as JSON to `{out}`.
+  extractor: {
+    id: { type: 'string', required: true },
+    command: { type: 'string', required: true },
+    covers: { type: 'array', required: true },
+    links: { type: 'array' },
+    timeoutSeconds: { type: 'number' },
+  },
+  // One revision's structure from every extractor; `extractors` says which ran and how each ended.
+  snapshot: {
+    revision: { type: 'string', required: true },
+    config: { type: 'string', required: true },
+    extractors: { type: 'array', required: true },
+    entities: { type: 'array', required: true },
+    relations: { type: 'array', required: true },
+    limitations: { type: 'array', required: true },
+  },
   // A person's permission to depart from one version of a pattern, in one place, until a date.
   exception: {
     pattern: { type: 'string', required: true },
@@ -556,6 +574,9 @@ function checkpointOf(runDir, label, command) {
   if (!found || !found.tree) throw new UsageError(`no checkpoint ${label ? `"${label}" ` : ''}with a fingerprint in ${EXECUTION_FILE}`)
   return found
 }
+
+// The tree a checkpoint saw, so a later step can compare against it.
+export const checkpointTree = (runDir, label) => checkpointOf(runDir, label, 'structure').tree
 
 // Every file added, edited or deleted since a checkpoint, uncommitted work included.
 export function changedSince(repo, runDir, label) {

@@ -20,6 +20,8 @@ Research → Plan (stop for approval) → Implement → Refactor → Verify ∥ 
 | Learned knowledge | `scripts/playbook.mjs`, `scripts/gold.mjs` | the Playbook directory; a person approves each promotion |
 | The repository's own rules | `scripts/patterns.mjs`, `scripts/fitness.mjs` | `.masterdevs/patterns/`, `.masterdevs/rules/` in the target repository |
 | Decision review | `scripts/decisions.mjs`, `scripts/decisions-page.mjs` | `plan.json`, `decisions.json` in the run directory |
+| Structural review | `scripts/structure.mjs` | `.masterdevs/extractors/` in the target repository; `structure/` in the run directory |
+| Review pages | `scripts/page.mjs`: escaping, theme, Mermaid diagrams, sending answers back | — |
 | Codex | `plugins/masterdevs-codex/` runs the same loop as skills; shared scripts are byte-identical copies | same files |
 
 A workflow script cannot read files, so anything that must be checked without a model is a script
@@ -63,6 +65,8 @@ means needs a new version number. Shapes are added when a capability first needs
 | `exception/1` | `patterns` | which pattern and version, where, why, the alternative, its impact, who approved it, when it expires |
 | `decision/1` | `decisions` | one decision's review state: who chose which option, against which revision, and its history |
 | `rule/1` | `fitness` | id, version, severity, mode, scope, the command that checks it, how to read its output, remediation, examples |
+| `extractor/1` | `structure` | id, the command that extracts one revision's structure, the files it covers, paths to link in |
+| `snapshot/1` | `structure` | one revision's tree, the extractor settings, each extractor's outcome, the parts, links and limitations found |
 
 **Missing evidence is never success.** `overallOutcome` gives `passed` only when at least one check ran,
 every required check passed, and each passed check carries evidence. Otherwise it says which check
@@ -76,6 +80,7 @@ fell short and why: `unavailable`, `skipped`, `uncertain`, `failed` or `error`.
 | `patterns` | The repository's approved patterns. The Architect matches them for the files it plans to touch and pins each one it follows at its version; a departure from a mandatory constraint goes to the plan stop. The engineer keeps the pinned constraints; the reviewer and the quality check cite pattern ids. Only a person moves a pattern to `approved`, and only through `/masterdevs:playbook`. | Architect, build, review and quality prompts in `feature-loop.js`; pins in `plan.json`; `patterns.mjs pins` before the build |
 | `decisions` | The Architect lists the few consequential choices in the plan, each with options, evidence and diagrams. A person reviews those one at a time on a page instead of reading every step; changing one sends one line to the Architect, and only the decisions that rest on a changed one reopen. The build does not start while a required decision is open, and every build agent and the reviewer get the approved choices. | Architect prompt and a build guard in `feature-loop.js`; `decisions.mjs` at the plan stop; the approved choices travel in the manifest |
 | `fitness` | The repository's architecture rules, each run by a tool the repository already has. Every agent that changes code runs them on its files before it returns; Verify reports a blocking failure as a failure; the skill runs them once more on the whole change after the build. | Engineer and Verify prompts in `feature-loop.js`; `fitness.mjs run --since build` after the build |
+| `structure` | A map of the finished change for its reviewer: the repository's extractors read the base and the head on their own, and the change is grouped into review units by plan step or by the links between parts, with risk, diagrams and the source of every claim. The reviewer agent uses it high risk first; the person gets a page and a pull request summary. | Reviewer prompt in `feature-loop.js`; `structure.mjs diff --since build` after the build |
 | `quality` | An independent quality check of the finished code, then fix batches of up to 3 findings. A reviewer who did not write a fix checks it; a fix that is not accepted is undone with `harness.mjs restore`. Nothing is committed. Also runs on its own as `/masterdevs:review fix`. | In `feature-loop.js`, in place of Polish; rubric and fix rules in `references/quality.md`; framework rules in the repository's `.masterdevs/quality/` |
 
 ## Approved patterns
@@ -165,6 +170,39 @@ repository already runs and says how to read its result.
   excepted and resolved counts, the remediation and the command to re-run it.
 - **Checks:** `fitness.mjs validate --examples` runs each rule on its own examples: a passing example with a
   violation is a false positive, and a failing example with none is a rule that cannot fail.
+
+## Structural review
+
+`scripts/structure.mjs` shows what a change does to the shape of the code — parts, links, contracts —
+grouped by purpose. It complements the diff and never replaces it.
+
+- **Extraction belongs to the repository.** Each `.masterdevs/extractors/<id>.json` names a command the
+  repository already has (an AST script, framework metadata, a schema dump) that writes the parts, links and
+  limits it found to `{out}`. The plugin knows no language. The command runs in a clean copy of each
+  revision, so the base is extracted on its own, never rebuilt from the diff. `{repo}` is the live checkout,
+  for installed tools; `links` symlinks paths such as `node_modules` into the copy. A revision's snapshot is
+  cached under `.git/masterdevs/snapshots/` by tree and extractor settings; a failed extraction is not cached.
+- **Comparison:** parts match by id. A removed and an added part with the same `fingerprint` are one rename
+  or move, with that evidence. Links are compared after renames, and a link whose attributes changed (a
+  workflow step's `order` or `parallel` group) is one modified link.
+- **Risk is consequence, not size.** High: can break a caller or stored data (a removed response field, a
+  new required input, a changed method, path, type or auth, a field made not nullable, a removed model or
+  API), touches security, is hard to reverse, disables a test, edits a protected file, or is outside the
+  plan. Tests, fixtures and renames that keep the body are low, however many lines they have.
+- **Plan status:** with a plan, a change in a file a step names is `expected`; a test beside it is
+  `permitted detail`; anything else is `unexpected`, and so is a new link to an unplanned part. Without a
+  plan, everything is `unclassified`. Approved exceptions and contradictions with decisions belong to design
+  conformance.
+- **Units:** one per plan step, then the rest joined by the links between parts. Each has a purpose, risk,
+  the changes with their base and head lines, focused diagrams (a model diagram with removed and new links
+  in place, a workflow's order before and after, the changed links), verification from the plan step, and
+  related decision ids. Tests and fixtures with no link to changed code are one low-risk unit.
+- **Honesty:** the page and `structure.md` say which changed files no extractor covers, which extractions
+  failed, and what the extractors could not resolve (dynamic imports, registration, generated code).
+  Inferred links are drawn dashed and labelled. `--source-url` turns each source line into a link to the
+  exact revision.
+- **Measured** by review minutes and the material changes the reviewer says the page missed, recorded with
+  `structure.mjs feedback --by`.
 
 ## Adding a capability
 
