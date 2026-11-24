@@ -1552,6 +1552,54 @@ scenarios.push(
   },
 )
 
+// ── architecture rules (on when the repository's harness config turns on `fitness`) ──
+const FARGS = { ...LOOP_ARGS, pluginRoot: '/plugin', capabilities: { fitness: true } }
+const FITNESS_RUN = 'node /plugin/scripts/fitness.mjs run --files'
+const noFitness = (prompts) => Object.values(prompts).every((p) => !p.includes('fitness.mjs'))
+// The first verification fails, so the fix agent runs too.
+const fbuild = (l, p) => (l === 'verify:1.0' ? vfail : qbuild(l, p))
+
+scenarios.push(
+  {
+    name: 'fitness on — every agent that changes code runs the rules, and Verify treats a mandatory failure as a failure',
+    args: FARGS,
+    responder: fbuild,
+    expect: ({ result, prompts }) => [
+      [['implement:1', 'refactor:1', 'implement:1.fix1', 'polish'].every((l) => prompts[l] && prompts[l].includes(FITNESS_RUN)),
+        'implement, refactor, the verify fix and polish each run the rules before returning'],
+      [/Fix each record with `mandatory: true`/.test(prompts['implement:1']), 'mandatory records must be fixed'],
+      [/`mandatory: false` is advice/.test(prompts['implement:1']), 'advisory records never block the engineer'],
+      [/Never edit \.masterdevs\/ to make a rule pass/.test(prompts['implement:1']), 'a rule is never weakened to pass'],
+      [prompts['verify:1.0'].includes(FITNESS_RUN) && /is a failure: put its `check`/.test(prompts['verify:1.0']),
+        'Verify runs the rules and reports a mandatory failure in failures'],
+      [/could not run: that goes in `environment`, never counts as passed/.test(prompts['verify:1.0']),
+        'a rule that could not run is an environment problem, never a pass'],
+      [!prompts['review:reviewer:1'].includes('fitness.mjs'), 'the reviewer judges; the tool already checked'],
+      [result.outcome === 'passed', `got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'fitness on with quality — each quality fix batch runs the rules too',
+    args: { ...FARGS, capabilities: { fitness: true, quality: true } },
+    responder: quality({ evaluate: (l) => l === 'quality:evaluate:1' ? qeval([qf('Q1', 'medium')]) : qeval([]) }),
+    expect: ({ prompts }) => [
+      [prompts['quality:fix:1.1'] && prompts['quality:fix:1.1'].includes(FITNESS_RUN), 'the quality fix agent runs the rules'],
+    ],
+  },
+  {
+    name: 'fitness off — no agent hears of the rules',
+    args: { ...FARGS, capabilities: {} },
+    responder: fbuild,
+    expect: ({ prompts }) => [[noFitness(prompts), 'with the flag off no prompt names the fitness script']],
+  },
+  {
+    name: 'fitness on without pluginRoot — treated as off, since the script cannot be named',
+    args: { ...FARGS, pluginRoot: undefined },
+    responder: fbuild,
+    expect: ({ prompts }) => [[noFitness(prompts), 'no prompt names a script it cannot find']],
+  },
+)
+
 // ── runner ──────────────────────────────────────────────────────────────────
 let failed = 0
 for (const s of scenarios) {

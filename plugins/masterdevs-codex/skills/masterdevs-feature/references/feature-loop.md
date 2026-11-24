@@ -115,6 +115,8 @@ If `plan.json` pins patterns, run `node "$PLUGIN_ROOT/scripts/patterns.mjs" pins
 
 **Prepare the live check first.** When `verifyMethod.needs` has an entry with status `prepare`, create it before any engineer starts. A need you cannot create becomes `missing`: tell the user at once, because the criteria that depend on it will end as not proven.
 
+**Architecture rules** (only when `capabilities.fitness` is true). Every workspace-writing agent below — implement, refactor, verification fix, Polish, quality fix — runs `node "$PLUGIN_ROOT/scripts/fitness.mjs" run --files <the changed files, comma-separated>` before it returns. It fixes each record with `mandatory: true` that is not `passed`, using its `remediation`, and re-checks with its `rerun`; a fix that would depart from the plan is an escalation. A record with `mandatory: false` is advice. Nobody edits `.masterdevs/` to make a rule pass. The verifier runs the same command: a mandatory `failed` record goes in `failures`, and a mandatory `unavailable` or `error` record goes in `environmentIssues`.
+
 Run at most two outer rounds. Only critical/high findings or failed verification may buy round two. Keep medium/low revisions for one final Polish pass.
 
 For each round:
@@ -161,7 +163,13 @@ An independent check of the working code, fixed in small checked batches. `$PLUG
 
 The run is not `passed` while a finding of medium or worse is unfixed, a high or critical one is escalated, or a batch could not be put back. Save all of it as `quality` in `changes.json`, with `needsYou` listing those findings.
 
-**Save the result** — the outcome, the changed files, the criteria results, environment issues, unresolved blocking findings, the hygiene lists and any `quality` report — as `changes.json`.
+When `capabilities.fitness` is true, run the architecture rules once more on everything the build changed. Exit 1 names each blocking rule in `blocking`; while one remains, the outcome is not `passed`, and each goes to the user with its evidence and `remediation`.
+
+```bash
+node "$PLUGIN_ROOT/scripts/fitness.mjs" run --run-dir "<runDir>" --since build --out "<runDir>/fitness.json"
+```
+
+**Save the result** — the outcome, the changed files, the criteria results, environment issues, unresolved blocking findings, the hygiene lists, any `quality` report and any blocking architecture rules — as `changes.json`.
 
 **Outcome.** `passed` means proven: the suite passed **and** the running feature was exercised. When the live check was required and did not run, the outcome is `not-proven` — never `passed`.
 
@@ -176,7 +184,7 @@ node "$PLUGIN_ROOT/scripts/harness.mjs" protected --run-dir "<runDir>" --since b
 
 Read `$PLUGIN_ROOT/references/reporting.md`. Report against the confirmed success criteria, not an internal status.
 
-Needs-you items include conflicts, impossible criteria, environment failures, risky verification steps, unresolved critical/high findings, blocking escalations, a live check that did not run, and any protected file the build changed. Each gets a recommendation and default. For the record, summarize polish, punted items, deferred items, and resolved escalations in one line each. State which tests and live checks actually ran, whether the last full-suite fingerprint still matches, and the artifact paths.
+Needs-you items include conflicts, impossible criteria, environment failures, risky verification steps, unresolved critical/high findings, blocking escalations, a live check that did not run, any protected file the build changed, and any blocking architecture rule. Each gets a recommendation and default. For the record, summarize polish, punted items, deferred items, and resolved escalations in one line each. State which tests and live checks actually ran, whether the last full-suite fingerprint still matches, and the artifact paths.
 
 Record `completed`, `needs-attention`, or `blocked` before returning; a `not-proven` run is `needs-attention`. Keep the report under the shared 25-line cap.
 

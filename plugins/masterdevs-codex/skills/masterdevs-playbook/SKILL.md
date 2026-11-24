@@ -71,7 +71,8 @@ A repository's own approved way to solve a recurring problem, one JSON file per 
 - **Approve, reject, deprecate:** show `patterns.mjs show <id>`, recommend, and on the user's explicit answer run `patterns.mjs status <id> <status> --by "<the user>"`. A new version raises `version` and starts again at `proposed`.
 - **Exception:** `patterns.mjs except <id> --scope <glob> --reason … --alternative … --impact … --by "<the user>" --expires <date>`. When it answers `reconsider`, recommend revising the pattern; never change it on that basis alone.
 - **Check:** `patterns.mjs validate`, and present each problem with a fix.
+- **Make a constraint executable:** when a tool the repository already runs can check a mandatory constraint, or a recurring lesson is one such a tool could catch, propose `.masterdevs/rules/<id>.json` with the command, how to read its output, and a passing and a failing example from this code. Set the constraint's `check` to the rule id and run `$PLUGIN_ROOT/scripts/fitness.mjs validate --examples` (its header has the shape). A rule blocks only once its pattern is approved. Run `fitness.mjs baseline --rule <id> --by "<the user>"` only on the user's explicit answer.
 
-Tell the user to commit `.masterdevs/patterns/`: a pattern changes in review, like the code it governs.
+Tell the user to commit `.masterdevs/patterns/` and `.masterdevs/rules/`: a pattern changes in review, like the code it governs.
 
 Report promoted, rejected, merged, pruned, and recorded entries by count and name.

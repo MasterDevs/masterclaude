@@ -37,33 +37,17 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { UsageError, git, globMatch, resolveBase, scopeFiles } from './harness.mjs'
+import { UsageError, git, globMatch, resolveBase, runCommand, scopeFiles, shellQuote } from './harness.mjs'
 
 const DEFAULTS = { complexity: 10, functionLines: 60, lineLength: 120 }
 const KINDS = ['lint', 'format', 'types', 'complexity', 'other']
 const TOOL_KEYS = new Set(['label', 'kind', 'check', 'fix', 'match', 'timeoutSeconds'])
-// Most systems allow far longer command lines, but some shells and Windows-adjacent tools choke well
-// before the kernel limit. 100 KB is comfortably under every real limit.
-const MAX_COMMAND = 100_000
 const MAX_FILE_BYTES = 1024 * 1024
-const TAIL_LINES = 40
-const TAIL_CHARS = 4000
 const LONG_LINES_PER_FILE = 20
 
 // ── Small helpers ──────────────────────────────────────────────────────────
 
-// Single quotes survive every character but a single quote itself. A name that starts with "-"
-// would be read as an option by most tools, so it is pinned to the current directory instead.
-const shellQuote = (f) => `'${(f.startsWith('-') ? `./${f}` : f).replace(/'/g, `'\\''`)}'`
-
-const tail = (text) => {
-  let lines = text.replace(/\s+$/, '').split('\n')
-  if (lines.length > TAIL_LINES) lines = lines.slice(-TAIL_LINES)
-  const t = lines.join('\n')
-  return t.length > TAIL_CHARS ? t.slice(-TAIL_CHARS) : t
-}
 
 const readJson = (file) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
@@ -311,85 +295,8 @@ export function discover(repoDir) {
 
 // ── Running tools ──────────────────────────────────────────────────────────
 
-// Async with its own process group: `sh -c` may fork the real tool as a grandchild, and killing only
-// the shell would leave the tool running and holding the output pipe open past the timeout.
-function runShell(cmd, cwd, timeoutMs) {
-  return new Promise((resolve) => {
-    let output = ''
-    let timedOut = false
-    let settled = false
-    let hardStop = null
-    const take = (d) => {
-      output += d
-      if (output.length > 64_000) output = output.slice(-32_000)
-    }
-    let child
-    try {
-      child = spawn('sh', ['-c', cmd], { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
-    } catch (e) {
-      resolve({ exit: 127, timedOut: false, output: e.message })
-      return
-    }
-    const killGroup = (sig) => { try { process.kill(-child.pid, sig) } catch { /* already gone */ } }
-    const finish = (exit) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      clearTimeout(hardStop)
-      resolve({ exit, timedOut, output })
-    }
-    const timer = setTimeout(() => {
-      timedOut = true
-      killGroup('SIGTERM')
-      setTimeout(() => killGroup('SIGKILL'), 2000)
-      // A process that escaped the group can keep the pipe open forever; stop waiting for it.
-      hardStop = setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); finish(null) }, 3000)
-    }, Math.max(1, timeoutMs))
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', take)
-    child.stderr.on('data', take)
-    child.on('error', (e) => { take(`\n${e.message}\n`); finish(127) })
-    child.on('close', (code) => finish(timedOut ? null : code ?? 128))
-  })
-}
-
-// Split the quoted file list so each invocation stays under MAX_COMMAND.
-function fileChunks(files, template) {
-  const uses = template.split('{files}').length - 1
-  const budget = Math.max(1000, MAX_COMMAND - template.length)
-  const chunks = []
-  let cur = []
-  let len = 0
-  for (const f of files) {
-    const q = shellQuote(f)
-    const add = (q.length + 1) * uses
-    if (cur.length && len + add > budget) { chunks.push(cur.join(' ')); cur = []; len = 0 }
-    cur.push(q)
-    len += add
-  }
-  if (cur.length) chunks.push(cur.join(' '))
-  return chunks
-}
-
-async function runCommand(template, files, repo, timeoutSeconds) {
-  const invocations = template.includes('{files}')
-    ? fileChunks(files, template).map((chunk) => template.split('{files}').join(chunk))
-    : [template]
-  const deadline = Date.now() + timeoutSeconds * 1000
-  let exit = 0
-  let timedOut = false
-  let output = ''
-  for (const cmd of invocations) {
-    const r = await runShell(cmd, repo, deadline - Date.now())
-    output = (output + r.output).slice(-64_000)
-    if (r.timedOut) { timedOut = true; exit = null; break }
-    if (r.exit !== 0 && exit === 0) exit = r.exit
-  }
-  const shown = invocations[0].length > 1000 ? `${invocations[0].slice(0, 1000)}…` : invocations[0]
-  const more = invocations.length > 1 ? ` (+${invocations.length - 1} more invocation(s))` : ''
-  return { command: shown + more, exit, timedOut, ok: !timedOut && exit === 0, outputTail: tail(output) }
-}
+// The runner itself (process groups, timeouts, chunked file lists) lives in harness.mjs, shared with
+// fitness.mjs.
 
 function toolFiles(tool, files) {
   return tool.match ? files.filter((f) => tool.match.some((m) => globMatch(m, f))) : files

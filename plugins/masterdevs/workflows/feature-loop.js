@@ -641,6 +641,23 @@ const PATTERNS_REVIEW_RULE = patternsOn
     `pinned deviations nor a matched exception permits. Cite the pattern id and constraint id, with the line.`
   : ``
 
+// ── Architecture rules (on when the repository's harness config turns on `fitness`) ──
+// The repository's own tools check its engineering rules (scripts/fitness.mjs). A rule blocks only when
+// an approved pattern makes it mandatory; the script decides that, so these prompts only run it and obey.
+const fitnessOn = !!(input.capabilities && input.capabilities.fitness) && !!input.pluginRoot
+const fitnessRun = `node ${input.pluginRoot}/scripts/fitness.mjs run --files <the changed files, comma-separated>`
+const FITNESS_RULE = fitnessOn
+  ? `\n\nArchitecture rules: before you return, run \`${fitnessRun}\`. Fix each record with \`mandatory: true\` ` +
+    `that is not "passed", using its \`remediation\`, and re-check with its \`rerun\`; if the fix would depart from ` +
+    `the plan, report it in \`escalations\` instead. A record with \`mandatory: false\` is advice: act on it only ` +
+    `when the fix is small and inside your change. Never edit .masterdevs/ to make a rule pass.`
+  : ``
+const FITNESS_VERIFY_RULE = fitnessOn
+  ? `\n\nArchitecture rules: run \`${fitnessRun}\`. A record with \`mandatory: true\` and outcome "failed" is a ` +
+    `failure: put its \`check\` and first evidence line in \`failures\`. Outcome "unavailable" or "error" on a ` +
+    `mandatory record means the rule could not run: that goes in \`environment\`, never counts as passed.\n`
+  : ``
+
 const merge = (a, b) => [...new Set([...(a || []), ...(b || [])])]
 
 // ── When a model stops answering ────────────────────────────────────────────
@@ -726,6 +743,10 @@ const CHANNELS =
   `\n\nUse the two channels from your instructions rather than stopping to ask: \`punted\` {item, reason} ` +
   `for anything small or out of scope, \`escalations\` {issue, why, soWhat} when the code contradicted the ` +
   `plan. Keep status="done" if you found a defensible way forward; "blocked" only for a genuine dead end.`
+
+// Every agent that changes the tree gets the same rules: scoped tests, the architecture rules, and the
+// two channels for what it cannot settle alone.
+const MUTATOR_RULES = TEST_SCOPE_RULE + FITNESS_RULE + CHANNELS
 
 const CONTEXT_DISCIPLINE =
   `\n\nContext discipline: work lean. Read targeted sections (grep, specific symbols) rather than whole large ` +
@@ -1268,7 +1289,7 @@ while (startFrom !== 'quality' && iteration < MAX_ITERATIONS) {
       `(Plan context)\n${planBlock}` + notesBlock()
   // No CONTEXT_DISCIPLINE here — engineer.md opens with the same rule. It stays on the general-purpose
   // calls (Research, Verify, the checks), which have no agent definition to carry it.
-  const implFull = implPrompt + TEST_SCOPE_RULE + CHANNELS + (iteration === 1
+  const implFull = implPrompt + MUTATOR_RULES + (iteration === 1
     ? progressRule(`implement:${iteration}`, 'step', plan.steps.map((st) => st.title))
     : progressRule(`implement:${iteration}`, 'fix', revisions))
   const impl = collect(await agent(implFull, {
@@ -1322,7 +1343,7 @@ while (startFrom !== 'quality' && iteration < MAX_ITERATIONS) {
         `about. If the script reports that no tools are configured, leave the three lists empty.\n\n`
       : `Return \`hygiene\` with three empty lists: no tool run was requested.\n\n`) +
     `The plan below is your EDITING scope — it is not a limit on where you may look. ${PLAN_FILE_RULE}` +
-    `\n\n${planBlock}\n\nChanged files: ${changedFiles.join(', ')}\n${playbookNote}` + TEST_SCOPE_RULE + CHANNELS,
+    `\n\n${planBlock}\n\nChanged files: ${changedFiles.join(', ')}\n${playbookNote}` + MUTATOR_RULES,
     { label: `refactor:${iteration}`, phase: 'Refactor', agentType: 'masterdevs:engineer', model: 'sonnet', schema: REFACTOR_SCHEMA }
   ))
   if (!refactor) noAnswer(`refactor:${iteration}`)
@@ -1376,7 +1397,7 @@ while (startFrom !== 'quality' && iteration < MAX_ITERATIONS) {
     `\`ranLive\` is true only when this pass exercised the running feature itself — the app, the endpoint, ` +
     `the job. Tests alone are not a live check` +
     (liveRequired ? `, and a run with no live check is reported as "not proven".\n` : `.\n`) +
-    ENVIRONMENT_RULE +
+    ENVIRONMENT_RULE + FITNESS_VERIFY_RULE +
     `Return concrete \`failures\` (the exact failing behaviors) so they can be fixed.\n` +
     `Separate out any criterion the code CANNOT satisfy into \`impossible\` — where the target itself is ` +
     `wrong, not the code: a stated number that is the pre-fix value, or a criterion that contradicts ` +
@@ -1437,7 +1458,7 @@ while (startFrom !== 'quality' && iteration < MAX_ITERATIONS) {
     const fix = collect(await agent(
       `Verification failed. Fix ONLY these failing behaviors in the current worktree, then report changed files. ` +
       `A fresh verification (which owns the full-suite gate) runs right after you return.\n\n` +
-      `Failures:\n${verify.failures.map((f) => `- ${f}`).join('\n')}\n\n${planBlock}` + notesBlock() + TEST_SCOPE_RULE + CHANNELS +
+      `Failures:\n${verify.failures.map((f) => `- ${f}`).join('\n')}\n\n${planBlock}` + notesBlock() + MUTATOR_RULES +
       progressRule(`implement:${iteration}.fix${vAttempt}`, 'fix', verify.failures || []),
       { label: `implement:${iteration}.fix${vAttempt}`, phase: 'Verify', agentType: 'masterdevs:engineer', model: 'opus', schema: IMPLEMENT_SCHEMA }
     ))
@@ -1531,7 +1552,7 @@ if (!qualityReady && polish.length && !conflicts.length && !impossibleCriteria.l
     `Keep the tests you touch green, stay strictly in scope, and skip any revision that turns out to need a design ` +
     `change — list those in \`notes\` instead of forcing them. A regression net (which owns the full-suite gate) ` +
     `runs right after you return.\n\n` +
-    `Revisions:\n${polish.map((r) => `- ${r}`).join('\n')}\n\n(Plan context)\n${planBlock}` + notesBlock() + TEST_SCOPE_RULE + CHANNELS,
+    `Revisions:\n${polish.map((r) => `- ${r}`).join('\n')}\n\n(Plan context)\n${planBlock}` + notesBlock() + MUTATOR_RULES,
     { label: 'polish', phase: 'Polish', agentType: 'masterdevs:engineer', model: 'sonnet', schema: IMPLEMENT_SCHEMA }
   ))
   if (!pol) noAnswer('polish')
@@ -1583,7 +1604,7 @@ async function fixBatch(batch, n) {
           `Correct it. Do not record another checkpoint.\n\n`) +
       `Read ${qualityRef} and follow its Fix section for these findings:\n${JSON.stringify(batch, null, 2)}\n\n` +
       `Report the ids you fixed in \`applied\`, and each one you showed to be wrong in \`rejected\` with the ` +
-      `evidence.` + TEST_SCOPE_RULE + CHANNELS,
+      `evidence.` + MUTATOR_RULES,
       { label: `quality:fix:${n}.${attempt}`, phase: 'Quality', agentType: 'masterdevs:engineer', model: 'sonnet', schema: QUALITY_FIX_SCHEMA }
     ))
     if (!fix) { noAnswer(`quality:fix:${n}.${attempt}`); break }

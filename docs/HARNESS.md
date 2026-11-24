@@ -18,7 +18,7 @@ Research → Plan (stop for approval) → Implement → Refactor → Verify ∥ 
 | Run documents | `scripts/run-artifacts.mjs` | `requirements.json`, `plan.json`, `gate.json`, `changes.json` |
 | Checks that need no model | `scripts/preflight.mjs`, `scripts/hygiene.mjs`, `scripts/harness.mjs` | `.masterdevs/*.json` in the target repository |
 | Learned knowledge | `scripts/playbook.mjs`, `scripts/gold.mjs` | the Playbook directory; a person approves each promotion |
-| The repository's own rules | `scripts/patterns.mjs` | `.masterdevs/patterns/` in the target repository |
+| The repository's own rules | `scripts/patterns.mjs`, `scripts/fitness.mjs` | `.masterdevs/patterns/`, `.masterdevs/rules/` in the target repository |
 | Codex | `plugins/masterdevs-codex/` runs the same loop as skills; shared scripts are byte-identical copies | same files |
 
 A workflow script cannot read files, so anything that must be checked without a model is a script
@@ -60,6 +60,7 @@ means needs a new version number. Shapes are added when a capability first needs
 | `verification/1` | this base | which check, the revision, the outcome, its evidence, baseline comparison |
 | `pattern/1` | `patterns` | id, version, status, scope, problem, constraints (each says how it is checked), references, owner, approval history |
 | `exception/1` | `patterns` | which pattern and version, where, why, the alternative, its impact, who approved it, when it expires |
+| `rule/1` | `fitness` | id, version, severity, mode, scope, the command that checks it, how to read its output, remediation, examples |
 
 **Missing evidence is never success.** `overallOutcome` gives `passed` only when at least one check ran,
 every required check passed, and each passed check carries evidence. Otherwise it says which check
@@ -71,6 +72,7 @@ fell short and why: `unavailable`, `skipped`, `uncertain`, `failed` or `error`.
 |---|---|---|
 | — | the base above | `harness.mjs record` after each workflow call; `harness.mjs protected` after the build |
 | `patterns` | The repository's approved patterns. The Architect matches them for the files it plans to touch and pins each one it follows at its version; a departure from a mandatory constraint goes to the plan stop. The engineer keeps the pinned constraints; the reviewer and the quality check cite pattern ids. Only a person moves a pattern to `approved`, and only through `/masterdevs:playbook`. | Architect, build, review and quality prompts in `feature-loop.js`; pins in `plan.json`; `patterns.mjs pins` before the build |
+| `fitness` | The repository's architecture rules, each run by a tool the repository already has. Every agent that changes code runs them on its files before it returns; Verify reports a blocking failure as a failure; the skill runs them once more on the whole change after the build. | Engineer and Verify prompts in `feature-loop.js`; `fitness.mjs run --since build` after the build |
 | `quality` | An independent quality check of the finished code, then fix batches of up to 3 findings. A reviewer who did not write a fix checks it; a fix that is not accepted is undone with `harness.mjs restore`. Nothing is committed. Also runs on its own as `/masterdevs:review fix`. | In `feature-loop.js`, in place of Polish; rubric and fix rules in `references/quality.md`; framework rules in the repository's `.masterdevs/quality/` |
 
 ## Approved patterns
@@ -103,8 +105,38 @@ One file per pattern, `.masterdevs/patterns/<id>.json`, committed with the code 
   its scope; two or more exceptions to one pattern prompt a person to reconsider it.
 - **Examples** are references, never copies: a reference may point at code or at a gold entry.
 - **Checks:** `patterns.mjs validate` reports broken references, renamed symbols, expired exceptions and
-  impossible lifecycle moves. A constraint whose `check` names a deterministic check is the hook a later
-  capability (`fitness`) runs by that name; `judgment` means a reviewer decides.
+  impossible lifecycle moves. A constraint whose `check` names a rule in `.masterdevs/rules/` is run by
+  `fitness`; `judgment` means a reviewer decides.
+
+## Architecture rules
+
+One file per rule, `.masterdevs/rules/<id>.json`. There is no rule language: a rule names a command the
+repository already runs and says how to read its result.
+
+```json
+{ "schema": "rule/1", "id": "no-db-in-views", "version": 1, "name": "Views never query the database",
+  "category": "architecture", "severity": "high", "mode": "new", "scope": ["src/views/**"],
+  "command": "npx eslint --format unix {files}", "adapter": "lines",
+  "remediation": "Call a service in src/services/ instead.",
+  "examples": { "pass": ["src/views/list.js"], "fail": ["tests/fitness/bad-view.js"] } }
+```
+
+- **Reading the result:** `lines` (the default) counts each output line shaped `path:line: message` as one
+  violation, and `linePattern` changes that shape; `exit` counts a non-zero exit as one. `{files}` becomes
+  the changed files in scope. Exit 127 is `unavailable`; a non-zero exit that names no violation is `error`.
+- **Authority comes from a pattern.** A rule blocks only when an `approved` pattern names it in a
+  mandatory constraint (`"check": "no-db-in-views"`). That pattern supplies the owner, the approval and the
+  exceptions. Any other rule is advisory at most, whatever its `mode` says, so a rule proposed from
+  recurring review findings informs and never blocks until a person approves the pattern behind it.
+- **Modes:** `observe` records, `advisory` reports, `new` fails a violation not in the baseline, `worsening`
+  fails a file that has more violations than its baseline, `enforce` fails any violation.
+- **Baseline:** `.masterdevs/rules/baseline.json` holds the violations a person accepted as known debt,
+  by file and message so an edit above a line does not make it new. Only `fitness.mjs baseline --by` writes
+  it. A `critical` rule has no baseline.
+- **Output:** one `verification/1` record per rule, with `kind: "deterministic"`, the mode, the new, known,
+  excepted and resolved counts, the remediation and the command to re-run it.
+- **Checks:** `fitness.mjs validate --examples` runs each rule on its own examples: a passing example with a
+  violation is a false positive, and a failing example with none is a rule that cannot fail.
 
 ## Adding a capability
 

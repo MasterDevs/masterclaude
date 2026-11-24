@@ -203,7 +203,15 @@ When the call completes, **save the results** (Step 4). Then check that the buil
 node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs protected --run-dir "<RUN_DIR>" --since build --plan "<RUN_DIR>/plan.json"
 ```
 
-Exit 1 lists each protected file the build changed that no approved plan step names. Then report (Step 7).
+Exit 1 lists each protected file the build changed that no approved plan step names.
+
+When `capabilities.fitness` is true, run the repository's architecture rules once more on everything the build changed:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/fitness.mjs run --run-dir "<RUN_DIR>" --since build --out "<RUN_DIR>/fitness.json"
+```
+
+Exit 1 names each blocking rule in `blocking`. A blocking rule is never reported as passed, whatever the build's `outcome` says: present its evidence and `remediation` as needing the user. Records with `mandatory: false` are advice; list them in one line. Then report (Step 7).
 
 ### Fields that need you
 

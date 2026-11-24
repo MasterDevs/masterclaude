@@ -16,6 +16,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = path.join(ROOT, 'plugins/masterdevs/scripts/harness.mjs')
 const { validate, overallOutcome, updateExecution, validateConfig, planFiles } = await import(SCRIPT)
 const PATTERNS = path.join(ROOT, 'plugins/masterdevs/scripts/patterns.mjs')
+const FITNESS = path.join(ROOT, 'plugins/masterdevs/scripts/fitness.mjs')
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'masterdevs-harness-'))
 const env = {
   ...process.env,
@@ -43,6 +44,7 @@ function write(repo, files) {
 }
 function run(repo, ...args) { return runScript(SCRIPT, repo, ...args) }
 function patterns(repo, ...args) { return runScript(PATTERNS, repo, ...args) }
+function fitness(repo, ...args) { return runScript(FITNESS, repo, ...args) }
 function runScript(script, repo, ...args) {
   const r = spawnSync(process.execPath, [script, ...args, '--repo', repo], { cwd: repo, env, encoding: 'utf8' })
   const json = r.status === 2 ? null : (() => { try { return JSON.parse(r.stdout) } catch { return r.stdout } })()
@@ -78,6 +80,33 @@ function patternRepo(extra = {}) {
     ...extra,
   })
 }
+
+// Fitness rules run the repository's own tool. Here that tool is a tiny checker in the repository that
+// prints `path:line: message` for each view that imports the database, the shape most linters print.
+const CHECKER = `const fs = require('fs')
+for (const f of process.argv.slice(2)) fs.readFileSync(f, 'utf8').split('\\n').forEach((l, i) => {
+  if (l.includes("require('db')")) console.log(f + ':' + (i + 1) + ': views must not use the database directly')
+})
+`
+const rule = (id, o = {}) => ({ schema: 'rule/1', id, version: 1, name: id.replace(/-/g, ' '), category: 'architecture',
+  severity: 'high', mode: 'new', scope: ['src/views/**'], command: 'node tools/no-db.js {files}',
+  remediation: 'Call a service in src/services/ instead.', ...o })
+const NO_DB = rule('no-db-in-views', { examples: { pass: ['src/views/list.js'], fail: ['src/views/legacy.js'] } })
+const LAYERING = pattern('service-layer', { scope: ['src/**'], problem: 'Views reach data only through services',
+  constraints: [{ id: 'SL1', rule: 'a view never uses the database', mandatory: true, check: 'no-db-in-views' }] })
+function fitnessRepo(extra = {}) {
+  const j = (v) => JSON.stringify(v, null, 2)
+  return newRepo({
+    'tools/no-db.js': CHECKER,
+    'src/views/list.js': "const orders = require('../services/orders')\n",
+    'src/views/legacy.js': "const db = require('db')\nconst x = 1\n",
+    'src/services/orders.js': "const db = require('db')\n",
+    '.masterdevs/rules/no-db-in-views.json': j(NO_DB),
+    '.masterdevs/patterns/service-layer.json': j(LAYERING),
+    ...extra,
+  })
+}
+const violation = (r, id) => r.json.records.find((x) => x.check === id)
 
 const EVIDENCE = { schema: 'evidence/1', source: 'test', revision: 'abc123', testId: 'orders.test.js::totals',
   observation: 'total is 30 for two items', provenance: 'npm test', confidence: 'high' }
@@ -328,6 +357,155 @@ try {
     assert.match(show.json, /checked by page-size-test/)
     assert.equal(patterns(repo, 'show', 'nope').status, 2)
     assert.equal(patterns(newRepo(), 'list').json.length, 0, 'a repository with no catalog has no patterns, not an error')
+  })
+
+  scenario('fitness: rules validate, and each example passes or fails the way its author said', () => {
+    const repo = fitnessRepo()
+    const ok = fitness(repo, 'validate', '--examples')
+    assert.equal(ok.status, 0, JSON.stringify(ok.json))
+    assert.deepEqual(ok.json.problems, [])
+    assert.deepEqual(fitness(repo, 'list').json, [{ id: 'no-db-in-views', version: 1, name: 'no db in views', severity: 'high', mode: 'new' }])
+    // A checker that flags every view is a false positive on the passing example.
+    write(repo, { '.masterdevs/rules/no-db-in-views.json': JSON.stringify(rule('no-db-in-views', {
+      command: 'node tools/noisy.js {files}', examples: NO_DB.examples })),
+    'tools/noisy.js': "for (const f of process.argv.slice(2)) console.log(f + ':1: views must not use the database directly')\n" })
+    const noisy = fitness(repo, 'validate', '--examples')
+    assert.equal(noisy.status, 1)
+    assert.match(noisy.json.problems.join('\n'), /src\/views\/list\.js should pass but has 1 violation/)
+    // A checker that finds nothing cannot fail its failing example.
+    write(repo, { '.masterdevs/rules/blind.json': JSON.stringify(rule('blind', { command: 'node -e "" {files}', examples: NO_DB.examples })) })
+    assert.match(fitness(repo, 'validate', '--examples').json.problems.join('\n'), /blind\.json: example src\/views\/legacy\.js should fail but the rule found nothing/)
+    fs.rmSync(path.join(repo, '.masterdevs/rules/blind.json'))
+    // Shape problems: an unknown severity, a file named apart from its id, and a pattern that does not compile.
+    write(repo, { '.masterdevs/rules/wrong-name.json': JSON.stringify(rule('other-id', { severity: 'urgent', linePattern: '(' })) })
+    const bad = fitness(repo, 'validate').json.problems.join('\n')
+    assert.match(bad, /severity must be one of/)
+    assert.match(bad, /file name must be the id/)
+    assert.match(bad, /linePattern does not compile/)
+  })
+
+  scenario('fitness: legacy violations a person accepted do not block; a new one does', () => {
+    const repo = fitnessRepo()
+    const first = fitness(repo, 'run')
+    assert.equal(first.status, 1, 'with no baseline, the legacy view fails a mandatory rule')
+    assert.deepEqual(first.json.blocking, ['no-db-in-views'])
+    assert.equal(violation(first, 'no-db-in-views').kind, 'deterministic')
+    assert.deepEqual(validate('verification', violation(first, 'no-db-in-views')), [])
+    assert.equal(fitness(repo, 'baseline', '--rule', 'no-db-in-views').status, 2, 'only a named person accepts debt')
+    const accepted = fitness(repo, 'baseline', '--rule', 'no-db-in-views', '--by', 'a reviewer')
+    assert.deepEqual(accepted.json, { rule: 'no-db-in-views', accepted: 1 })
+    const known = fitness(repo, 'run')
+    assert.equal(known.status, 0, JSON.stringify(known.json))
+    assert.equal(violation(known, 'no-db-in-views').baseline, 'preexisting')
+    assert.equal(violation(known, 'no-db-in-views').violations.known, 1)
+    // Known by file and message, not line: an edit above it does not make it new; a second copy is new.
+    write(repo, { 'src/views/legacy.js': "// moved\nconst db = require('db')\n" })
+    assert.equal(fitness(repo, 'run').status, 0)
+    write(repo, { 'src/views/legacy.js': "const db = require('db')\nconst again = require('db')\n" })
+    const twice = fitness(repo, 'run')
+    assert.equal(twice.status, 1)
+    assert.deepEqual([violation(twice, 'no-db-in-views').violations.known, violation(twice, 'no-db-in-views').violations.new], [1, 1])
+    write(repo, { 'src/views/legacy.js': "const db = require('db')\n" })
+    write(repo, { 'src/views/detail.js': "const db = require('db')\n" })
+    const fresh = fitness(repo, 'run', '--files', 'src/views/detail.js,src/views/legacy.js')
+    assert.equal(fresh.status, 1)
+    const rec = violation(fresh, 'no-db-in-views')
+    assert.equal(rec.baseline, 'new')
+    assert.equal(rec.violations.new, 1)
+    assert.match(rec.evidence[0].observation, /^src\/views\/detail\.js:1: views must not use/)
+    assert.match(rec.rerun, /run --rule no-db-in-views --files src\/views\/detail\.js,src\/views\/legacy\.js/)
+    assert.equal(rec.remediation, NO_DB.remediation)
+    fs.rmSync(path.join(repo, 'src/views/legacy.js'))
+    const gone = fitness(repo, 'run', '--files', 'src/views/list.js')
+    assert.equal(gone.status, 0)
+  })
+
+  scenario('fitness: worsening mode fails only a file that gets more violations than it had', () => {
+    const repo = fitnessRepo({ '.masterdevs/rules/no-db-in-views.json': JSON.stringify(rule('no-db-in-views', { mode: 'worsening' })) })
+    fitness(repo, 'baseline', '--rule', 'no-db-in-views', '--by', 'a reviewer')
+    // The same one violation, reworded by an edit above it, is not worse.
+    write(repo, { 'src/views/legacy.js': "// moved\nconst db = require('db')\n" })
+    assert.equal(fitness(repo, 'run', '--files', 'src/views/legacy.js').status, 0)
+    write(repo, { 'src/views/legacy.js': "const db = require('db')\nconst db2 = require('db')\n" })
+    const worse = fitness(repo, 'run', '--files', 'src/views/legacy.js')
+    assert.equal(worse.status, 1)
+    assert.equal(violation(worse, 'no-db-in-views').violations.failing, 2)
+  })
+
+  scenario('fitness: an exception on the approved pattern covers its file until it expires', () => {
+    const ex = (expires) => JSON.stringify([{ schema: 'exception/1', pattern: 'service-layer', version: 1,
+      scope: ['src/views/legacy.js'], reason: 'retired next quarter', alternative: 'leave it', impact: 'one view',
+      approver: 'a reviewer', granted: '2026-01-01', expires }])
+    const repo = fitnessRepo({ '.masterdevs/patterns/exceptions.json': ex('2999-01-01') })
+    const r = fitness(repo, 'run')
+    assert.equal(r.status, 0, JSON.stringify(r.json))
+    assert.deepEqual(violation(r, 'no-db-in-views').violations.excepted, ['src/views/legacy.js: views must not use the database directly'])
+    write(repo, { '.masterdevs/patterns/exceptions.json': ex('2020-01-01') })
+    assert.equal(fitness(repo, 'run').status, 1, 'an expired exception covers nothing')
+  })
+
+  scenario('fitness: only an approved pattern with a mandatory constraint makes a rule block', () => {
+    const backed = (o) => fitnessRepo({ '.masterdevs/patterns/service-layer.json': JSON.stringify({ ...LAYERING, ...o }) })
+    const proposed = fitness(backed({ status: 'proposed' }), 'run')
+    assert.equal(proposed.status, 0, 'a proposed pattern carries no authority')
+    assert.equal(violation(proposed, 'no-db-in-views').mode, 'advisory')
+    const optional = fitness(backed({ constraints: [{ ...LAYERING.constraints[0], mandatory: false }] }), 'run')
+    assert.equal(optional.status, 0, 'an optional constraint never blocks')
+    assert.equal(violation(optional, 'no-db-in-views').pattern, null)
+    // An exception granted on another pattern does not excuse this one.
+    const other = fitness(fitnessRepo({ '.masterdevs/patterns/exceptions.json': JSON.stringify([{ schema: 'exception/1',
+      pattern: 'cursor-pagination', version: 1, scope: ['src/views/**'], reason: 'r', alternative: 'a', impact: 'i',
+      approver: 'a reviewer', granted: '2026-01-01', expires: '2999-01-01' }]) }), 'run')
+    assert.equal(other.status, 1)
+    assert.equal(violation(other, 'no-db-in-views').pattern, 'service-layer v1')
+  })
+
+  scenario('fitness: a mandatory rule whose tool is missing is never passed', () => {
+    const repo = fitnessRepo({ '.masterdevs/rules/no-db-in-views.json': JSON.stringify(rule('no-db-in-views', { command: 'no-such-tool-xyz {files}' })) })
+    const r = fitness(repo, 'run')
+    assert.equal(r.status, 1)
+    assert.equal(r.json.outcome, 'unavailable')
+    assert.equal(violation(r, 'no-db-in-views').outcome, 'unavailable')
+    // A tool that crashes without naming a violation is an error, not a pass and not a violation.
+    write(repo, { '.masterdevs/rules/no-db-in-views.json': JSON.stringify(rule('no-db-in-views', { command: 'node -e "process.exit(3)"' })) })
+    assert.equal(violation(fitness(repo, 'run'), 'no-db-in-views').outcome, 'error')
+  })
+
+  scenario('fitness: a targeted run checks only changed files a rule governs, and a new rule needs no core edit', () => {
+    const repo = fitnessRepo({ '.masterdevs/rules/no-todo.json': JSON.stringify(rule('no-todo', { scope: ['src/**'],
+      adapter: 'exit', command: '! grep -n TODO {files}', severity: 'low', mode: 'enforce' })) })
+    const outside = fitness(repo, 'run', '--files', 'README.md')
+    assert.equal(outside.status, 0)
+    assert.ok(outside.json.records.every((x) => x.outcome === 'skipped' && x.mandatory === false))
+    // The new rule has no approved pattern behind it, so its enforce mode is capped at advisory.
+    write(repo, { 'src/services/orders.js': '// TODO tidy\n' })
+    const noisy = fitness(repo, 'run', '--files', 'src/services/orders.js')
+    assert.equal(noisy.status, 0, 'an advisory rule informs and never blocks')
+    const todo = violation(noisy, 'no-todo')
+    assert.deepEqual([todo.outcome, todo.mode, todo.mandatory], ['failed', 'advisory', false])
+    assert.equal(violation(noisy, 'no-db-in-views').outcome, 'skipped', 'services are outside the view rule')
+    // --since reads the files changed after a loop checkpoint.
+    const runDir = path.join(scratch, 'run-fitness')
+    run(repo, 'record', '--run-dir', runDir, '--checkpoint', 'build')
+    write(repo, { 'src/views/detail.js': "const db = require('db')\n" })
+    const since = fitness(repo, 'run', '--run-dir', runDir, '--since', 'build', '--rule', 'no-db-in-views')
+    assert.equal(since.status, 1)
+    assert.match(violation(since, 'no-db-in-views').evidence[0].observation, /detail\.js/)
+    assert.equal(fitness(repo, 'run', '--rule', 'nope').status, 2)
+    // A command that always checks the whole repository counts only the files this change touched.
+    write(repo, { '.masterdevs/rules/no-db-in-views.json': JSON.stringify(rule('no-db-in-views', { command: 'node tools/no-db.js src/views/legacy.js' })) })
+    assert.equal(fitness(repo, 'run', '--files', 'src/views/list.js').status, 0, 'legacy.js is not part of this change')
+    assert.equal(fitness(repo, 'run', '--files', 'src/views/legacy.js').status, 1)
+  })
+
+  scenario('fitness: a critical rule never hides behind a baseline', () => {
+    const repo = fitnessRepo({ '.masterdevs/rules/no-db-in-views.json': JSON.stringify(rule('no-db-in-views', { severity: 'critical' })) })
+    const refused = fitness(repo, 'baseline', '--rule', 'no-db-in-views', '--by', 'a reviewer')
+    assert.equal(refused.status, 2)
+    assert.match(refused.stderr, /critical/)
+    write(repo, { '.masterdevs/rules/baseline.json': JSON.stringify({ 'no-db-in-views': { by: 'someone', at: '2026-01-01',
+      violations: ['src/views/legacy.js::views must not use the database directly'] } }) })
+    assert.equal(fitness(repo, 'run').status, 1, 'a hand-written baseline is ignored for a critical rule')
   })
 
   scenario('record writes a valid execution.json; protected without a checkpoint is a usage error', () => {

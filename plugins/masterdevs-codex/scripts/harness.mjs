@@ -30,7 +30,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 // A usage or config mistake: one plain line on stderr and exit 2, never a stack trace.
@@ -191,6 +191,8 @@ export function loadConfig(repo) {
 // the set is closed. Kinds are added here as later capabilities need them.
 const OUTCOMES = ['passed', 'failed', 'skipped', 'unavailable', 'uncertain', 'error']
 const STATUSES = ['running', 'awaiting-approval', 'completed', 'needs-attention', 'blocked', 'cancelled', 'failed']
+// observe: record only · advisory: report · new: no new violations · worsening: no file gets worse · enforce: none at all
+export const RULE_MODES = ['observe', 'advisory', 'new', 'worsening', 'enforce']
 export const PATTERN_STATUSES = ['discovered', 'proposed', 'approved', 'experimental', 'deprecated', 'rejected', 'superseded']
 export const CONTRACTS = {
   evidence: {
@@ -247,6 +249,24 @@ export const CONTRACTS = {
     history: { type: 'array', required: true },
     replacedBy: { type: 'string' },
   },
+  // An executable check of one engineering rule, run by the repository's own tool (`scripts/fitness.mjs`).
+  // Its authority, owner and exceptions come from the approved pattern that names it in a constraint.
+  rule: {
+    id: { type: 'string', required: true },
+    version: { type: 'number', required: true },
+    name: { type: 'string', required: true },
+    category: { type: 'string', required: true },
+    severity: { type: 'string', required: true, oneOf: ['critical', 'high', 'medium', 'low'] },
+    mode: { type: 'string', required: true, oneOf: RULE_MODES },
+    scope: { type: 'array' },
+    command: { type: 'string', required: true },
+    adapter: { type: 'string', oneOf: ['exit', 'lines'] },
+    linePattern: { type: 'string' },
+    remediation: { type: 'string', required: true },
+    rationale: { type: 'string' },
+    examples: { type: 'object' },
+    timeoutSeconds: { type: 'number' },
+  },
   // A person's permission to depart from one version of a pattern, in one place, until a date.
   exception: {
     pattern: { type: 'string', required: true },
@@ -297,6 +317,107 @@ export function overallOutcome(verifications) {
   const worst = ['error', 'failed', 'uncertain', 'unavailable', 'skipped']
     .find((o) => list.some((v) => v.mandatory !== false && v.outcome === o))
   return { outcome: worst || 'uncertain', reasons }
+}
+
+// ── Running a repository's own tools ────────────────────────────────────────
+// Shared by hygiene.mjs and fitness.mjs: a command from the repository's config, run through the shell
+// with a time limit, on a file list split so no single command line is too long.
+
+// Most systems allow far longer command lines, but some shells and Windows-adjacent tools choke well
+// before the kernel limit. 100 KB is comfortably under every real limit.
+const MAX_COMMAND = 100_000
+const TAIL_LINES = 40
+const TAIL_CHARS = 4000
+
+// Single quotes survive every character but a single quote itself. A name that starts with "-"
+// would be read as an option by most tools, so it is pinned to the current directory instead.
+export const shellQuote = (f) => `'${(f.startsWith('-') ? `./${f}` : f).replace(/'/g, `'\\''`)}'`
+
+const tail = (text) => {
+  let lines = text.replace(/\s+$/, '').split('\n')
+  if (lines.length > TAIL_LINES) lines = lines.slice(-TAIL_LINES)
+  const t = lines.join('\n')
+  return t.length > TAIL_CHARS ? t.slice(-TAIL_CHARS) : t
+}
+
+// Async with its own process group: `sh -c` may fork the real tool as a grandchild, and killing only
+// the shell would leave the tool running and holding the output pipe open past the timeout.
+function runShell(cmd, cwd, timeoutMs) {
+  return new Promise((resolve) => {
+    let output = ''
+    let timedOut = false
+    let settled = false
+    let hardStop = null
+    const take = (d) => {
+      output += d
+      if (output.length > 64_000) output = output.slice(-32_000)
+    }
+    let child
+    try {
+      child = spawn('sh', ['-c', cmd], { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (e) {
+      resolve({ exit: 127, timedOut: false, output: e.message })
+      return
+    }
+    const killGroup = (sig) => { try { process.kill(-child.pid, sig) } catch { /* already gone */ } }
+    const finish = (exit) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      clearTimeout(hardStop)
+      resolve({ exit, timedOut, output })
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      killGroup('SIGTERM')
+      setTimeout(() => killGroup('SIGKILL'), 2000)
+      // A process that escaped the group can keep the pipe open forever; stop waiting for it.
+      hardStop = setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); finish(null) }, 3000)
+    }, Math.max(1, timeoutMs))
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', take)
+    child.stderr.on('data', take)
+    child.on('error', (e) => { take(`\n${e.message}\n`); finish(127) })
+    child.on('close', (code) => finish(timedOut ? null : code ?? 128))
+  })
+}
+
+// Split the quoted file list so each invocation stays under MAX_COMMAND.
+function fileChunks(files, template) {
+  const uses = template.split('{files}').length - 1
+  const budget = Math.max(1000, MAX_COMMAND - template.length)
+  const chunks = []
+  let cur = []
+  let len = 0
+  for (const f of files) {
+    const q = shellQuote(f)
+    const add = (q.length + 1) * uses
+    if (cur.length && len + add > budget) { chunks.push(cur.join(' ')); cur = []; len = 0 }
+    cur.push(q)
+    len += add
+  }
+  if (cur.length) chunks.push(cur.join(' '))
+  return chunks
+}
+
+export async function runCommand(template, files, repo, timeoutSeconds) {
+  const invocations = template.includes('{files}')
+    ? fileChunks(files, template).map((chunk) => template.split('{files}').join(chunk))
+    : [template]
+  const deadline = Date.now() + timeoutSeconds * 1000
+  let exit = 0
+  let timedOut = false
+  let output = ''
+  for (const cmd of invocations) {
+    const r = await runShell(cmd, repo, deadline - Date.now())
+    output = (output + r.output).slice(-64_000)
+    if (r.timedOut) { timedOut = true; exit = null; break }
+    if (r.exit !== 0 && exit === 0) exit = r.exit
+  }
+  const shown = invocations[0].length > 1000 ? `${invocations[0].slice(0, 1000)}…` : invocations[0]
+  const more = invocations.length > 1 ? ` (+${invocations.length - 1} more invocation(s))` : ''
+  return { command: shown + more, exit, timedOut, ok: !timedOut && exit === 0, output, outputTail: tail(output) }
 }
 
 // ── Execution record ────────────────────────────────────────────────────────
@@ -416,6 +537,12 @@ function checkpointOf(runDir, label, command) {
   return found
 }
 
+// Every file added, edited or deleted since a checkpoint, uncommitted work included.
+export function changedSince(repo, runDir, label) {
+  const since = checkpointOf(runDir, label, 'changed')
+  return { since: since.label, changes: changesBetween(repo, since.tree, fingerprintNow(repo)) }
+}
+
 function run(opts) {
   const repo = path.resolve(opts.repo)
   const config = loadConfig(repo)
@@ -448,11 +575,9 @@ function run(opts) {
       const changed = protectedChanges(repo, since.tree, fingerprintNow(repo), config.protected, allowed)
       return { code: changed.length ? 1 : 0, out: { since: since.label, protected: config.protected, changed } }
     }
-    case 'changed': {
+    case 'changed':
       if (!opts.since) throw new UsageError('changed needs --since <label>')
-      const since = checkpointOf(opts.runDir, opts.since, 'changed')
-      return { code: 0, out: { since: since.label, changes: changesBetween(repo, since.tree, fingerprintNow(repo)) } }
-    }
+      return { code: 0, out: changedSince(repo, opts.runDir, opts.since) }
     case 'restore': {
       if (!opts.to) throw new UsageError('restore needs --to <label>')
       const to = checkpointOf(opts.runDir, opts.to, 'restore')

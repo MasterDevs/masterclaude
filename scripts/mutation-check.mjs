@@ -189,7 +189,7 @@ const MUTATIONS = [
     'if (!qualityReady && polish.length && !conflicts.length && !impossibleCriteria.length && !environmentIssues.length) {',
     'if (!qualityReady && polish.length && !conflicts.length && !impossibleCriteria.length) {'],
   ['stop telling Verify to rule out the environment',
-    '    ENVIRONMENT_RULE +\n', ''],
+    '    ENVIRONMENT_RULE + FITNESS_VERIFY_RULE +\n', '    FITNESS_VERIFY_RULE +\n'],
   ['LOOSEN schema: Verify need not say whether it ran live',
     "required: ['passed', 'ranLive', 'results', 'failures'],", "required: ['passed', 'results', 'failures'],"],
   // ── Passed means proven ──
@@ -308,6 +308,11 @@ const MUTATIONS = [
   ['the build does not hear the pins', "(patternsOn && (plan.patterns || []).length", "(false && (plan.patterns || []).length"],
   ['the reviewer does not check approved patterns', "SO_WHAT_RULE + PATTERNS_REVIEW_RULE + readOnlyRule", "SO_WHAT_RULE + readOnlyRule"],
   ['the quality evaluator does not check approved patterns', "PATTERNS_REVIEW_RULE + CONTEXT_DISCIPLINE,", "CONTEXT_DISCIPLINE,"],
+  ['architecture rules run with the flag off', "const fitnessOn = !!(input.capabilities && input.capabilities.fitness)", "const fitnessOn = true"],
+  ['architecture rules run without a plugin root to find the script', "&& !!input.pluginRoot\nconst fitnessRun", "\nconst fitnessRun"],
+  ['agents that change code do not run the architecture rules', "const MUTATOR_RULES = TEST_SCOPE_RULE + FITNESS_RULE + CHANNELS", "const MUTATOR_RULES = TEST_SCOPE_RULE + CHANNELS"],
+  ['a quality fix skips the architecture rules', "`evidence.` + MUTATOR_RULES,", "`evidence.` + TEST_SCOPE_RULE + CHANNELS,"],
+  ['Verify does not run the architecture rules', "ENVIRONMENT_RULE + FITNESS_VERIFY_RULE +", "ENVIRONMENT_RULE +"],
   ["the evaluator sees the implementer's reasoning",
     "      PATTERNS_REVIEW_RULE + CONTEXT_DISCIPLINE,\n      { label: `quality:evaluate:${round}`", "      notesBlock() + PATTERNS_REVIEW_RULE + CONTEXT_DISCIPLINE,\n      { label: `quality:evaluate:${round}`"],
   ['quality changes code on a red baseline',
@@ -637,6 +642,33 @@ const PATTERNS_MUTATIONS = [
   ['repeated exceptions do not prompt a rethink', "reconsider: live >= 2 ?", "reconsider: false ?"],
 ]
 
+// Architecture rules: the repository's own tools, blocking only where an approved pattern says so.
+const FITNESS_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/fitness.mjs')
+const FITNESS_MUTATIONS = [
+  ['a rule no approved pattern backs blocks anyway', "authority || rule.mode === 'observe' ? rule.mode : 'advisory'", "rule.mode"],
+  ['a pattern nobody approved makes a rule mandatory', "patterns.find((p) => p.status === 'approved'", "patterns.find((p) => true"],
+  ['an optional constraint makes a rule mandatory', "(c) => c && c.mandatory && c.check === rule.id", "(c) => c && c.check === rule.id"],
+  ['an expired exception still covers its file', "&& !(e.expires < now))", "&& true)"],
+  ["another pattern's exception covers this rule", "e.pattern === pattern.id && ", ""],
+  ['excepted violations still count', "const counted = relevant.filter((v) => !excepted.includes(v))", "const counted = relevant"],
+  ['a rule that governs no changed file still runs', "if (!targets.length) return record('skipped'", "if (false) return record('skipped'"],
+  ['a skipped rule blocks', "record('skipped', { mandatory: false, ", "record('skipped', { "],
+  ['a missing tool is not reported as unavailable', "if (result.exit === 127) return", "if (false) return"],
+  ['a crash that names no violation passes', "if (result.exit !== 0 && !found.length) {", "if (false) {"],
+  ['a whole-repository command counts files outside the change', "found.filter((v) => !v.file || targets.includes(v.file))", "found"],
+  ['a critical rule hides behind the baseline', "rule.severity === 'critical' ? [] :", "false ? [] :"],
+  ['new mode fails accepted debt', "if (mode === 'new') failing = fresh", "if (mode === 'new') failing = counted"],
+  ['worsening mode fails an unchanged count', "(now.get(v.file || '') || 0) > (before.get(v.file || '') || 0)", "(now.get(v.file || '') || 0) >= (before.get(v.file || '') || 0)"],
+  ['one accepted violation hides every copy of it', "if (left.get(k)) { left.set(k, left.get(k) - 1); known.push(v) }", "if (left.has(k)) { known.push(v) }"],
+  ['a moved line reads as a new violation', "const keyOf = (v) => `${v.file || ''}::${v.message}`", "const keyOf = (v) => `${v.file || ''}:${v.line}:${v.message}`"],
+  ['an agent accepts debt without naming a person', "if (!by) throw new UsageError('baseline needs --by", "if (false) throw new UsageError('baseline needs --by"],
+  ['a critical rule accepts a baseline', "if (rule.severity === 'critical') throw", "if (false) throw"],
+  ['a false positive on a passing example goes unreported', "if (want === 'pass' && n)", "if (false)"],
+  ['a rule that cannot fail its failing example goes unreported', "if (want === 'fail' && !n)", "if (false)"],
+  ['a rule file named apart from its id is accepted', "if (path.basename(file, '.json') !== r.id)", "if (false)"],
+  ['a blocking failure exits 0', "return { code: out.blocking.length ? 1 : 0, out }", "return { code: 0, out }"],
+]
+
 const PLAYBOOK_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/playbook.mjs')
 const PLAYBOOK_MUTATIONS = [
   ['a lesson a bug escaped past waits for a second sighting again',
@@ -670,6 +702,7 @@ const TARGETS = [
   { name: 'playbook', src: PLAYBOOK_SRC, suite: 'scripts/playbook-scenarios.mjs', mutations: PLAYBOOK_MUTATIONS },
   { name: 'harness', src: HARNESS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: HARNESS_MUTATIONS },
   { name: 'patterns', src: PATTERNS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: PATTERNS_MUTATIONS },
+  { name: 'fitness', src: FITNESS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: FITNESS_MUTATIONS },
   { name: 'codex-state', src: STATE_SRC, suite: 'scripts/codex-state-scenarios.mjs', mutations: STATE_MUTATIONS },
   { name: 'codex-reviewer-roster', src: REVIEWER_ROSTER, suite: 'scripts/codex-state-scenarios.mjs', mutations: REVIEWER_ROSTER_MUTATIONS },
   { name: 'codex-architect-roster', src: ARCHITECT_ROSTER, suite: 'scripts/codex-state-scenarios.mjs', mutations: ARCHITECT_ROSTER_MUTATIONS },

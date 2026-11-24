@@ -162,8 +162,16 @@ header of `${CLAUDE_PLUGIN_ROOT}/scripts/patterns.mjs`. Only an `approved` patte
   suggest the rule is wrong. Recommend a revision; never change the pattern on that basis alone.
 - **Check.** `patterns.mjs validate` reports broken references, renamed symbols, expired exceptions,
   impossible lifecycle moves and unknown related patterns. Present each with a fix.
+- **Make a constraint executable.** When a tool the repository already runs can check a mandatory
+  constraint (a linter rule, an import checker, a query-count test), or a lesson keeps recurring that such
+  a tool could catch, propose `.masterdevs/rules/<id>.json`: the command, how to read its output, and a
+  passing and a failing example from this code. Set the constraint's `check` to the rule id, and run
+  `fitness.mjs validate --examples` (`${CLAUDE_PLUGIN_ROOT}/scripts/fitness.mjs`; its header has the
+  shape). A rule blocks only once its pattern is approved. Accepting today's violations as known debt is
+  the user's call: run `fitness.mjs baseline --rule <id> --by "<the user>"` only on their explicit answer.
 
-Then tell the user to commit `.masterdevs/patterns/`: a pattern changes in review, like the code it governs.
+Then tell the user to commit `.masterdevs/patterns/` and `.masterdevs/rules/`: a pattern changes in
+review, like the code it governs.
 
 ## Rules
 - **Never** promote without the user's yes. Recurrence only proposes. Show what you will write before writing it.
