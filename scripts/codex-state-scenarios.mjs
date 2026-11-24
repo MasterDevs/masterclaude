@@ -55,8 +55,9 @@ function recordInBackground(...args) {
   })
 }
 
+// macOS Finder writes .DS_Store into any folder it opens; git ignores it, and so does this comparison.
 function filesUnder(root) {
-  return fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
+  return fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.name !== '.DS_Store').flatMap((entry) => {
     const child = path.join(root, entry.name)
     return entry.isDirectory() ? filesUnder(child) : [child]
   })

@@ -573,24 +573,47 @@ try {
     assert.equal(decide(routine, 'check').status, 0)
   })
 
-  scenario('decisions: the page shows one question at a time, foundations first, and keeps agent text inert', () => {
-    const dir = decisionRun(decisionPlan({ D4: { ...DEC.D4, question: '</script><img src=x onerror=alert(1)>', recommended: '</script>A' } }))
+  scenario('decisions: the page is a checklist — what to do first, each question with its answer, foundations first, agent text inert', () => {
+    const evil = '</script><img src=x onerror=alert(1)>'
+    const dir = decisionRun(decisionPlan({ D4: { ...DEC.D4, question: evil, recommended: '</script>A',
+      options: [opt('A', `no cache ${evil}`), opt('B', 'a read-through `cache`')] } },
+    { summary: `**What changes.** Totals are stored.\n\n- one\n- two ${evil}\n1. first` }))
     decide(dir, 'sync')
     assert.equal(decide(dir, 'page').status, 0)
     const html = fs.readFileSync(path.join(dir, 'decisions.html'), 'utf8')
-    assert.ok(!html.includes('<img src=x'), 'agent text is escaped')
+    assert.ok(!html.includes('<img src=x'), 'agent text is escaped, in plain and in formatted text')
     assert.ok(!/<!doctype/i.test(html), 'an artifact page carries no document skeleton of its own')
-    assert.equal((html.match(/<article class="card"/g) || []).length, 5)
+    // The first thing on the page says what to do and what blocks the build.
+    assert.ok(html.indexOf('class="todo"') < html.indexOf('class="card'), 'the instructions come before any question')
+    assert.match(html, /<b>2 questions need your answer before the build can start<\/b>/)
+    assert.match(html, /The other question goes ahead with its recommendation unless you change it/)
+    // Questions to answer, foundations first; settled decisions folded away and not asked.
+    assert.equal((html.match(/<article class="card/g) || []).length, 5)
+    assert.equal((html.match(/class="btn approve"/g) || []).length, 3, 'only the three questions that ask get an Approve button')
     assert.ok(html.indexOf('id="d-D1"') < html.indexOf('id="d-D3"'), 'a decision comes after the one it rests on')
+    const settledAt = html.indexOf('<details class="settled">')
+    assert.ok(settledAt > html.indexOf('id="d-D4"') && html.indexOf('id="d-D2"') > settledAt && html.indexOf('id="d-D5"') > settledAt,
+      'settled decisions sit in their own closed section after the questions')
+    assert.match(html, /Settled by the approved pattern cursor-pagination<\/span>an opaque cursor/)
+    assert.match(html, /<span class="say">Recommended<\/span>store the total on the order row/, 'the recommendation is shown in words, not by its id')
+    assert.match(html, /a read-through <code>cache<\/code>/, 'option text keeps its code formatting')
+    // The plan summary is folded and formatted.
+    assert.match(html, /<details class="about card"><summary>About this plan \(12 steps\)<\/summary><div class="md"><p><b>What changes\.<\/b> Totals are stored\.<\/p><ul><li>one<\/li>/)
+    assert.match(html, /<\/ul><ol><li>first<\/li><\/ol>/)
+    // One button sends; the reasons and diagrams are under each question.
+    assert.equal((html.match(/<button type="button" class="btn primary" id="send">Send answers<\/button>/g) || []).length, 1)
+    assert.ok(!/id="draft"|id="copy"|One at a time/.test(html), 'no second send button and no second navigation mode')
     assert.match(html, /<pre class="mermaid">erDiagram/)
     assert.match(html, /<pre class="mermaid">sequenceDiagram/)
     assert.match(html, /LineItem_inferred \{/, 'an inferred part is labelled in the diagram')
     assert.match(html, /<b>LineItem<\/b> <span class="tag">inferred<\/span>/, 'and in its parts list')
     assert.match(html, /<code>src\/orders\.js<\/code>/, 'a part names where it is in the code')
-    assert.match(html, /<b>2<\/b> Blocking/)
-    assert.match(html, /Comment \(not an approval\)/)
+    assert.match(html, /A note for the architect \(not an answer\)/)
     const data = JSON.parse(html.match(/<script id="data" type="application\/json">(.*?)<\/script>/)[1])
     assert.deepEqual(data.decisions.map((d) => d.id), ['D1', 'D3', 'D4', 'D2', 'D5'])
+    assert.ok(!sharedPage.jsonForScript({ id: '</script><img src=x>' }).includes('</script>'), 'agent text cannot close the data script')
+    assert.deepEqual(data.decisions.map((d) => [d.asks, d.required, d.done]),
+      [[true, true, false], [true, true, false], [true, false, false], [false, false, true], [false, false, false]])
     assert.deepEqual(decisionsPage.ordered([{ id: 'X', class: 'required', dependsOn: ['Y'] }, { id: 'Y', class: 'recommended' }])
       .map((d) => d.id), ['Y', 'X'], 'a foundation comes first even from a later class')
     const flow = sharedPage.mermaidOf({ kind: 'flow', nodes: [{ id: 'a', url: 'https://example.test/a' }, { id: 'b', url: 'javascript:alert(1)' }],
@@ -598,7 +621,42 @@ try {
     assert.match(flow, /-\.->/, 'an inferred link is drawn dashed')
     assert.equal((flow.match(/ click /g) || []).length, 1, 'only an https address becomes a diagram link')
     decide(dir, 'page', '--standalone', '--out', path.join(dir, 'local.html'))
-    assert.match(fs.readFileSync(path.join(dir, 'local.html'), 'utf8'), /^<!doctype html>[\s\S]*mermaid@10\.9\.1/)
+    const local = fs.readFileSync(path.join(dir, 'local.html'), 'utf8')
+    assert.match(local, /^<!doctype html>[\s\S]*mermaid@10\.9\.1/)
+    assert.match(local, /id="send">Copy answers<\/button>/, 'a standalone page has no artifact database, so its one button copies')
+    // A plan with no required question says so first.
+    const easy = decisionRun(decisionPlan({ D1: null, D3: null }))
+    decide(easy, 'sync')
+    decide(easy, 'page')
+    assert.match(fs.readFileSync(path.join(easy, 'decisions.html'), 'utf8'), /<b>Nothing blocks the build\.<\/b> The question below goes ahead with its recommendation/)
+  })
+
+  scenario('decisions: the page approves the rest in one press, never a required question, and sends only complete answers', () => {
+    const ds = [{ id: 'R', rev: 'r1', asks: true, required: true, done: false }, { id: 'S', rev: 's1', asks: true, required: false, done: false },
+      { id: 'T', rev: 't1', asks: true, required: false, done: false }, { id: 'U', rev: 'u1', asks: true, required: false, done: true },
+      { id: 'I', rev: 'i1', asks: false, required: false, done: false }]
+    const answers = { T: { action: 'select', option: 'B' } }
+    assert.deepEqual(decisionsPage.openOf(ds, answers).map((d) => d.id), ['R', 'S'], 'answered, earlier-approved and settled ones are not open')
+    assert.equal(decisionsPage.approveRest(ds, answers), 1)
+    assert.deepEqual(Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, v.action])), { T: 'select', S: 'approve' },
+      'a required question and an answer already given are left alone')
+    answers.R = { action: 'constrain', comment: 'keep it small' }
+    answers.I = { comment: 'fine' }
+    const p = decisionsPage.payloadOf(ds, answers, true, 2)
+    assert.deepEqual(p, { schema: 'answers/1', final: true, minutes: 2, answers: [
+      { id: 'R', rev: 'r1', action: 'comment', comment: 'keep it small' },
+      { id: 'S', rev: 's1', action: 'approve' },
+      { id: 'T', rev: 't1', action: 'select', option: 'B' },
+      { id: 'I', rev: 'i1', action: 'comment', comment: 'fine' }] }, 'a constraint with no text goes as its comment only')
+    answers.R.text = 'under 50 lines'
+    assert.deepEqual(decisionsPage.payloadOf(ds, answers, true, 2).answers[0], { id: 'R', rev: 'r1', action: 'constrain', text: 'under 50 lines', comment: 'keep it small' })
+    assert.equal(decisionsPage.openOf(ds, { R: { action: 'select' } }).some((d) => d.id === 'R'), true, 'choosing another option needs the option')
+    // The page script runs this same code.
+    const dir = decisionRun()
+    decide(dir, 'sync')
+    decide(dir, 'page')
+    const html = fs.readFileSync(path.join(dir, 'decisions.html'), 'utf8')
+    for (const f of ['openOf', 'approveRest', 'payloadOf']) assert.ok(html.includes(String(decisionsPage[f])), `the page runs ${f}`)
   })
 
   scenario('decisions: approvals unblock the build, a draft or a comment approves nothing, and the build gets the choices', () => {

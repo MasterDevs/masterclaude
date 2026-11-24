@@ -17,6 +17,27 @@ export const jsonForScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').r
 export const tag = (word, tone = '') => `<span class="tag${tone ? ` ${tone}` : ''}">${esc(word)}</span>`
 export const field = (name, value) => (txt(value).trim() ? `<div class="f"><h3>${esc(name)}</h3><p>${esc(value)}</p></div>` : '')
 export const list = (name, values) => (arr(values).length ? `<div class="f"><h3>${esc(name)}</h3><ul>${arr(values).map((v) => `<li>${esc(v)}</li>`).join('')}</ul></div>` : '')
+// Agent text often carries a little Markdown. This shows a safe part of it — paragraphs, "-" and "1." lists,
+// **bold** and `code` — and escapes the text first, so nothing else in it becomes markup.
+export const inline = (v) => esc(v).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+export function markdown(v) {
+  const out = []
+  let open = ''
+  const close = () => { if (open) out.push(`</${open}>`); open = '' }
+  for (const line of txt(v).split(/\r?\n/)) {
+    const item = line.match(/^\s*(?:([-*])|\d+[.)])\s+(.*)$/)
+    if (item) {
+      const kind = item[1] ? 'ul' : 'ol'
+      if (open !== kind) { close(); out.push(`<${kind}>`); open = kind }
+      out.push(`<li>${inline(item[2])}</li>`)
+    } else {
+      close()
+      if (line.trim()) out.push(`<p>${inline(line)}</p>`)
+    }
+  }
+  close()
+  return out.join('')
+}
 const MERMAID = 'https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js'
 
 // ── Diagrams ────────────────────────────────────────────────────────────────
@@ -126,14 +147,13 @@ pre { background: var(--code-bg); padding: 10px; border-radius: 6px; overflow-x:
 .warnbox { background: var(--bad-soft); border: 1px solid var(--bad); border-radius: 8px; padding: 12px; }
 .overview, .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
 .overview ol { margin: 8px 0 0; padding-left: 1.4em; display: grid; gap: 6px; } .overview a { color: var(--fg); }
-.cards { display: grid; gap: 20px; position: relative; } .card { display: grid; gap: 14px; }
-.card.off { position: absolute; left: -99999px; top: 0; width: 100%; }
+.cards { display: grid; gap: 20px; } .card { display: grid; gap: 14px; }
 .tag { display: inline-block; font-size: .75rem; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; }
 .tag.ok { background: var(--ok-soft); border-color: var(--ok); } .tag.warn { background: var(--warn-soft); border-color: var(--warn); }
 .tag.bad { background: var(--bad-soft); border-color: var(--bad); }
 .f ul { margin: 0; padding-left: 1.2em; } dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 0; }
 dt { color: var(--muted); } dd { margin: 0; min-width: 0; } @media (max-width: 520px) { dl { grid-template-columns: 1fr; } }
-.dg { margin: 0; display: grid; gap: 6px; overflow-x: auto; } .dg pre.mermaid { background: transparent; }
+.dg { margin: 0; display: grid; gap: 6px; overflow-x: auto; min-width: 0; } .dg code, dd code, li code { overflow-wrap: anywhere; } .dg pre.mermaid { background: transparent; }
 .lbl { display: grid; gap: 4px; font-weight: 600; } select, textarea, input[type=search] { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; width: 100%; }
 [hidden] { display: none !important; }
 .btn { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); cursor: pointer; }
@@ -149,11 +169,12 @@ dt { color: var(--muted); } dd { margin: 0; min-width: 0; } @media (max-width: 5
 const SEND_CLIENT = `window.review = (function () {
   var db = null
   function say(t, tone) { var s = document.getElementById('say'); s.textContent = t; s.className = tone || '' }
-  function copy(p) {
+  function copy(p, lead) {
     var text = JSON.stringify(p, null, 2), box = document.getElementById('copied')
-    function fallback() { box.hidden = false; box.value = text; box.select(); say('Copy is blocked here: select the text below and paste it into the session.', 'bad') }
+    lead = lead || ''
+    function fallback() { box.hidden = false; box.value = text; box.select(); say(lead + 'Copy is blocked here: select the text below and paste it into the session.', 'bad') }
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { say('Copied. Paste it into the session.', 'ok') }, fallback)
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { say(lead + 'Copied. Paste it into the session.', lead ? 'bad' : 'ok') }, fallback)
       else fallback()
     } catch (e) { fallback() }
   }
@@ -162,7 +183,7 @@ const SEND_CLIENT = `window.review = (function () {
     say('Sending.')
     Promise.resolve(db.doc('responses/latest').set(p)).then(function () {
       say((final ? 'Sent. ' : 'Draft sent. ') + 'Tell the session "sent".', 'ok')
-    }, function (e) { say('Not sent: ' + (e && e.message ? e.message : 'unknown error') + '. Use Copy answers.', 'bad') })
+    }, function (e) { copy(p, 'Not sent (' + (e && e.message ? e.message : 'unknown error') + '). ') })
   }
   try {
     if (window.claude && typeof window.claude.use === 'function') {

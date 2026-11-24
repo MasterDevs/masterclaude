@@ -126,7 +126,9 @@ One file per pattern, `.masterdevs/patterns/<id>.json`, committed with the code 
 ## Decision review
 
 The Architect writes `decisions` in `plan.json`; `scripts/decisions.mjs` keeps their review state in
-`decisions.json` beside it. There is no new stop: the review is the plan stop, one question at a time.
+`decisions.json` beside it. There is no new stop: the review is the plan stop. The page says first
+what to do and whether anything blocks the build, then lists each question with its recommended answer,
+an Approve button and a Change button; reasons, options and diagrams fold under each question.
 
 - **Classes:** `required` blocks the build until a person decides; `recommended` goes with its
   recommendation unless a person changes it; `inherited` is settled by an approved pattern and asks nobody;

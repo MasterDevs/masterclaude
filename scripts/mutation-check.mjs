@@ -729,6 +729,15 @@ const DECISIONS_MUTATIONS = [
 const DECISIONS_PAGE_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/decisions-page.mjs')
 const DECISIONS_PAGE_MUTATIONS = [
   ['a decision shows before the one it rests on', "arr(d.dependsOn).map((id) => byId.get(id)).filter(Boolean).sort((a, b) => rank(a) - rank(b)).forEach(visit)", "void 0"],
+  ['approve-all approves a question a person must decide', "    if (d.required) return\n", ""],
+  ['an answer approved in an earlier round is asked again', "if (!d.asks || d.done) return false", "if (!d.asks) return false"],
+  ['a choice of another option with no option counts as an answer', "if (a.action === 'select') return !a.option", "if (a.action === 'select') return false"],
+  ['a constraint with no text is sent as a constraint', "var action = a.action && open.indexOf(d.id) < 0 ? a.action", "var action = a.action ? a.action"],
+  ['the chosen option is not sent', "if (action === 'select') one.option = a.option", "void 0"],
+  ['settled decisions are asked like the others', "const asks = (d) => !['inherited', 'informational'].includes(d.class)", "const asks = (d) => true"],
+  ['the page does not say what blocks the build', "blocking ? `<b>${s(blocking, 'question needs', 'questions need')}", "false ? `<b>${s(blocking, 'question needs', 'questions need')}"],
+  ['the recommendation is shown by its id', "${rec ? inline(rec.summary) : esc(d.recommended)}</p>${tags", "${esc(d.recommended)}</p>${tags"],
+  ['a standalone page offers a send it cannot do', "const sendWord = standalone ? 'Copy answers' : 'Send answers'", "const sendWord = 'Send answers'"],
 ]
 
 // The page shell the decision and structural review pages share.
@@ -739,6 +748,8 @@ const PAGE_MUTATIONS = [
   ["a standalone page does not load the diagram renderer", "if (!standalone) return page", "return page"],
   ["an inferred link is drawn as a confirmed one", "e.inferred ? '-.->' : '-->'", "'-->'"],
   ["a diagram link opens a non-https address", "if (/^https:\\/\\//.test(txt(n.url))) lines.push(", "if (txt(n.url)) lines.push("],
+  ["formatted agent text is not escaped", "export const inline = (v) => esc(v).replace(", "export const inline = (v) => txt(v).replace("],
+  ["a list in the plan summary is shown as plain lines", "const item = line.match(", "const item = null && line.match("],
 ]
 
 const STRUCTURE_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/structure.mjs')
