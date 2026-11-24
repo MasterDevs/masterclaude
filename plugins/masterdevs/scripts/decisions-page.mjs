@@ -82,17 +82,18 @@ export function payloadOf(decisions, answers, final, minutes) {
 
 const optionOf = (d, id) => arr(d.options).find((o) => o && o.id === id)
 
-// A diagram of the recommended answer shows under it; today's and other options' fold into the details.
-// `shows` is "current" or an option id; a diagram that names neither shows under the answer when the
-// recommended option has none, untagged.
+// A diagram of the recommended answer shows under it, under its own title (without a "Recommended:" the
+// architect may have written: the answer above already says so); today's and other options' fold into the
+// details. `shows` is "current" or an option id; a diagram that names neither shows under the answer when
+// the recommended option has none.
 function diagramsOf(d) {
   const of = (g) => (txt(g && g.shows) === 'current' ? 'current' : txt(g && g.shows) === txt(d.recommended) ? 'recommended'
     : optionOf(d, txt(g && g.shows)) ? 'other' : 'unknown')
   const gs = arr(d.diagrams).filter((g) => g && typeof g === 'object')
   const draw = (g) => {
     const k = of(g)
-    return diagramHtml(k === 'current' ? g : { ...g, shows: '', title: k === 'recommended' ? `Recommended: ${txt(g.title)}`
-      : k === 'other' ? `Option ${txt(g.shows)}: ${txt(g.title)}` : txt(g.title) })
+    return diagramHtml(k === 'current' ? g : { ...g, shows: '', title: k === 'other' ? `Option ${txt(g.shows)}: ${txt(g.title)}`
+      : txt(g.title).replace(/^\s*recommended\s*:\s*/i, '') })
   }
   const rec = gs.filter((g) => of(g) === 'recommended')
   const shown = rec.length ? rec : gs.filter((g) => of(g) === 'unknown')
@@ -243,7 +244,7 @@ const CLIENT = `(function () {
     if (need) tl.querySelector('.txtlabel').textContent = need
     c.classList.toggle('is-ok', a.action === 'approve' || (!a.action && d.done))
     c.classList.toggle('is-changed', !!a.action && a.action !== 'approve')
-    c.querySelector('.status').textContent = a.action ? SAID[a.action] + (open ? ': needs details' : '') : d.done ? 'Approved earlier' : ''
+    c.querySelector('.status').textContent = a.action === 'approve' ? '' : a.action ? SAID[a.action] + (open ? ': needs details' : '') : d.done ? 'Approved earlier' : ''
   }
   function set(i, action, option) {
     var a = answers[ds[i].id] || (answers[ds[i].id] = {})

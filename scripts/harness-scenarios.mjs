@@ -578,7 +578,7 @@ try {
     const g = (title, shows) => ({ title, kind: 'flow', shows, nodes: [{ id: 'r', label: 'Report' }, { id: 'db', label: 'Orders table' }], edges: [{ from: 'r', to: 'db' }] })
     const dir = decisionRun(decisionPlan({ D4: { ...DEC.D4, question: evil, recommended: 'A',
       options: [opt('A', `no cache ${evil}`), opt('B', 'a read-through `cache`')],
-      diagrams: [g('Reports today', 'current'), g('With a cache', 'B'), g('No cache', 'A')] },
+      diagrams: [g('Reports today', 'current'), g('With a cache', 'B'), g('Recommended: No cache', 'A')] },
     D5: { ...DEC.D5, diagrams: [g('Money', 'a sentence about money')] } },
     { summary: `**What changes.** Totals are stored.\n\n- one\n- two ${evil}\n1. first` }))
     decide(dir, 'sync')
@@ -611,12 +611,13 @@ try {
     // The recommended answer's diagram shows under it, before the buttons; today's folds into the details.
     const card = (id) => html.slice(html.indexOf(`id="d-${id}"`), html.indexOf('</article>', html.indexOf(`id="d-${id}"`)))
     const d1 = card('D1')
-    assert.ok(d1.indexOf('Recommended: Order totals') > d1.indexOf('class="rec"') && d1.indexOf('Recommended: Order totals') < d1.indexOf('class="btn approve"'),
+    assert.ok(d1.indexOf('Order totals</figcaption>') > d1.indexOf('class="rec"') && d1.indexOf('Order totals</figcaption>') < d1.indexOf('class="btn approve"'),
       'the recommended option is drawn under its answer, without a click')
     const d4 = card('D4')
     const folded = d4.indexOf('<details class="more">')
     assert.ok(d4.indexOf('Reports today') > folded && d4.indexOf('Option B: With a cache') > folded, "today and another option fold into the details")
-    assert.ok(d4.indexOf('Recommended: No cache') < folded)
+    assert.ok(d4.indexOf('<figcaption>No cache</figcaption>') > 0 && d4.indexOf('<figcaption>No cache</figcaption>') < folded)
+    assert.ok(!/Recommended:/.test(d4), 'the answer above already says it is recommended; the diagram title does not repeat it')
     assert.ok(!/Option a sentence/.test(card('D5')) && card('D5').indexOf('Money') < card('D5').indexOf('<details class="more">'),
       'a diagram that names no option is shown, untagged, when the recommendation has none')
     assert.match(html, /LineItem_inferred \{/, 'an inferred part is labelled in the diagram')

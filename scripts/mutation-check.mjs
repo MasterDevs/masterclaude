@@ -738,6 +738,7 @@ const DECISIONS_PAGE_MUTATIONS = [
   ['the chosen option is not sent', "if (action === 'select') one.option = a.option", "void 0"],
   ['settled decisions are asked like the others', "const asks = (d) => !['inherited', 'informational'].includes(d.class)", "const asks = (d) => true"],
   ['the page does not say what blocks the build', "blocking ? `<b>${s(blocking, 'question needs', 'questions need')}", "false ? `<b>${s(blocking, 'question needs', 'questions need')}"],
+  ['a diagram title repeats "Recommended:"', ": txt(g.title).replace(/^\\s*recommended\\s*:\\s*/i, '') })", ": txt(g.title) })"],
   ['the recommended diagram is folded away', "const shown = rec.length ? rec : gs.filter((g) => of(g) === 'unknown')", "const shown = []"],
   ['a diagram that names no option is hidden', "const shown = rec.length ? rec : gs.filter((g) => of(g) === 'unknown')", "const shown = rec"],
   ["another option's diagram is labelled as an unnamed one", ": optionOf(d, txt(g && g.shows)) ? 'other' : 'unknown')", ": 'unknown')"],
