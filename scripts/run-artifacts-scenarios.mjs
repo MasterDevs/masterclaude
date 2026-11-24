@@ -208,6 +208,20 @@ scenario('--manifest is one line, omits researchNotes, keeps step title and file
     'pinned pattern versions reach the build agents')
 })
 
+scenario('--manifest carries the reviewed decisions, or the raw ones when nobody reviewed them', () => {
+  const dir = path.join(ROOT, `case${++n}`, 'run')
+  fs.mkdirSync(dir, { recursive: true })
+  const D1 = { id: 'D1', class: 'required', question: 'Where does the total live?', why: 'w', existing: 'e', evidence: [],
+    options: [{ id: 'A', summary: 'on the order row' }, { id: 'B', summary: 'computed on read' }], recommended: 'A' }
+  fs.writeFileSync(path.join(dir, 'requirements.json'), JSON.stringify(REQ))
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify({ ...PLAN, decisions: [D1] }))
+  assert.deepEqual(cli('--manifest', '--run-dir', dir).json.plan.decisions, [D1], 'unreviewed: the build guard sees a required decision with no state')
+  fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify({ schema: 'decisions/1', decisions: [{ id: 'D1', state: 'approved', option: 'A', constraints: ['in one transaction'] }] }))
+  const [h] = cli('--manifest', '--run-dir', dir).json.plan.decisions
+  assert.deepEqual([h.state, h.chosen, h.constraints, h.notThese], ['approved', 'A: on the order row', ['in one transaction'], ['B: computed on read']])
+  assert.equal(h.blocking, undefined)
+})
+
 scenario('--manifest exits 2 on a hand-broken plan.json, naming the file and the parse position', () => {
   const dir = path.join(ROOT, `case${++n}`, 'run')
   fs.mkdirSync(dir, { recursive: true })

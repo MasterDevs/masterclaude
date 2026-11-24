@@ -19,6 +19,7 @@ Research → Plan (stop for approval) → Implement → Refactor → Verify ∥ 
 | Checks that need no model | `scripts/preflight.mjs`, `scripts/hygiene.mjs`, `scripts/harness.mjs` | `.masterdevs/*.json` in the target repository |
 | Learned knowledge | `scripts/playbook.mjs`, `scripts/gold.mjs` | the Playbook directory; a person approves each promotion |
 | The repository's own rules | `scripts/patterns.mjs`, `scripts/fitness.mjs` | `.masterdevs/patterns/`, `.masterdevs/rules/` in the target repository |
+| Decision review | `scripts/decisions.mjs`, `scripts/decisions-page.mjs` | `plan.json`, `decisions.json` in the run directory |
 | Codex | `plugins/masterdevs-codex/` runs the same loop as skills; shared scripts are byte-identical copies | same files |
 
 A workflow script cannot read files, so anything that must be checked without a model is a script
@@ -60,6 +61,7 @@ means needs a new version number. Shapes are added when a capability first needs
 | `verification/1` | this base | which check, the revision, the outcome, its evidence, baseline comparison |
 | `pattern/1` | `patterns` | id, version, status, scope, problem, constraints (each says how it is checked), references, owner, approval history |
 | `exception/1` | `patterns` | which pattern and version, where, why, the alternative, its impact, who approved it, when it expires |
+| `decision/1` | `decisions` | one decision's review state: who chose which option, against which revision, and its history |
 | `rule/1` | `fitness` | id, version, severity, mode, scope, the command that checks it, how to read its output, remediation, examples |
 
 **Missing evidence is never success.** `overallOutcome` gives `passed` only when at least one check ran,
@@ -72,6 +74,7 @@ fell short and why: `unavailable`, `skipped`, `uncertain`, `failed` or `error`.
 |---|---|---|
 | — | the base above | `harness.mjs record` after each workflow call; `harness.mjs protected` after the build |
 | `patterns` | The repository's approved patterns. The Architect matches them for the files it plans to touch and pins each one it follows at its version; a departure from a mandatory constraint goes to the plan stop. The engineer keeps the pinned constraints; the reviewer and the quality check cite pattern ids. Only a person moves a pattern to `approved`, and only through `/masterdevs:playbook`. | Architect, build, review and quality prompts in `feature-loop.js`; pins in `plan.json`; `patterns.mjs pins` before the build |
+| `decisions` | The Architect lists the few consequential choices in the plan, each with options, evidence and diagrams. A person reviews those one at a time on a page instead of reading every step; changing one sends one line to the Architect, and only the decisions that rest on a changed one reopen. The build does not start while a required decision is open, and every build agent and the reviewer get the approved choices. | Architect prompt and a build guard in `feature-loop.js`; `decisions.mjs` at the plan stop; the approved choices travel in the manifest |
 | `fitness` | The repository's architecture rules, each run by a tool the repository already has. Every agent that changes code runs them on its files before it returns; Verify reports a blocking failure as a failure; the skill runs them once more on the whole change after the build. | Engineer and Verify prompts in `feature-loop.js`; `fitness.mjs run --since build` after the build |
 | `quality` | An independent quality check of the finished code, then fix batches of up to 3 findings. A reviewer who did not write a fix checks it; a fix that is not accepted is undone with `harness.mjs restore`. Nothing is committed. Also runs on its own as `/masterdevs:review fix`. | In `feature-loop.js`, in place of Polish; rubric and fix rules in `references/quality.md`; framework rules in the repository's `.masterdevs/quality/` |
 
@@ -107,6 +110,31 @@ One file per pattern, `.masterdevs/patterns/<id>.json`, committed with the code 
 - **Checks:** `patterns.mjs validate` reports broken references, renamed symbols, expired exceptions and
   impossible lifecycle moves. A constraint whose `check` names a rule in `.masterdevs/rules/` is run by
   `fitness`; `judgment` means a reviewer decides.
+
+## Decision review
+
+The Architect writes `decisions` in `plan.json`; `scripts/decisions.mjs` keeps their review state in
+`decisions.json` beside it. There is no new stop: the review is the plan stop, one question at a time.
+
+- **Classes:** `required` blocks the build until a person decides; `recommended` goes with its
+  recommendation unless a person changes it; `inherited` is settled by an approved pattern and asks nobody;
+  `delegated` is the engineer's call inside its constraints; `informational` asks nothing. A routine
+  feature with no required decision needs no review.
+- **Answers:** approve, choose another option, approve with constraints, propose another option, ask a
+  question, ask for a redesign, delegate, defer, reject, or comment. A comment is never an approval, and a
+  draft changes nothing. An answer to an older revision of a decision is refused.
+- **Revisions:** an answer that changes the plan becomes one line for the Architect, sent through the
+  plan stop's existing edit path. After the new plan, `sync` keeps every approval that still holds. A
+  decision whose chosen option changed reopens, and so does every decision that rests on it; nothing else.
+- **Contradictions** stop the build: dependencies in a circle, a dependency that is not in the plan, a
+  settled decision that rests on a rejected or deferred one, and two chosen options that exclude each other.
+- **The page:** `decisions.mjs page` draws it from the two files: an overview, counts, one question at a
+  time with its context, today's behavior, diagrams, options, recommendation and evidence. A Claude
+  artifact sends the answers to the session; a local page (`--standalone`, for Codex) copies them for
+  pasting. Diagrams are Mermaid source drawn from structured parts, each naming its file and symbol.
+- **Handoff:** `decisions.mjs handoff` gives the build each chosen option, its constraints, the options
+  it must not build, delegated choices and how each is verified. The review is measured by the number of
+  decisions answered and the review minutes, not the plan's length.
 
 ## Architecture rules
 

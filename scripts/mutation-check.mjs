@@ -215,7 +215,7 @@ const MUTATIONS = [
   ['ignore the confirmed intent in Research',
     'const intent = input.intent || null', 'const intent = null'],
   ['drop the soWhat rule from the reviewer prompt',
-    'SO_WHAT_RULE + PATTERNS_REVIEW_RULE + readOnlyRule', 'PATTERNS_REVIEW_RULE + readOnlyRule'],
+    'SO_WHAT_RULE + PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + readOnlyRule', 'PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + readOnlyRule'],
   ['LOOSEN schema: soWhat no longer required on findings',
     "'summary', 'fix', 'soWhat'],", "'summary', 'fix'],"],
   ['LOOSEN schema: escalations lose soWhat',
@@ -303,11 +303,19 @@ const MUTATIONS = [
     "&& qualityOpen.length === 0 && !qualityUnsafe", "&& qualityOpen.length === 0"],
   ['patterns run without a plugin root to find the script', "&& !!input.pluginRoot\nconst patternsCli", "\nconst patternsCli"],
   ['patterns are on with the flag off', "const patternsOn = !!(input.capabilities && input.capabilities.patterns)", "const patternsOn = true"],
-  ['the Architect is not told to pin patterns', "${PATTERNS_NOTE}${PATTERNS_PLAN_RULE}\\n\\n", "${PATTERNS_NOTE}\\n\\n"],
+  ['the Architect is not told to pin patterns', "${PATTERNS_NOTE}${PATTERNS_PLAN_RULE}${DECISIONS_RULE}", "${PATTERNS_NOTE}${DECISIONS_RULE}"],
   ['pinned deviations do not reach the plan gate', "patterns: patternsOn ? (plan.patterns || []) : undefined,", "patterns: patternsOn ? [] : undefined,"],
   ['the build does not hear the pins', "(patternsOn && (plan.patterns || []).length", "(false && (plan.patterns || []).length"],
-  ['the reviewer does not check approved patterns', "SO_WHAT_RULE + PATTERNS_REVIEW_RULE + readOnlyRule", "SO_WHAT_RULE + readOnlyRule"],
+  ['the reviewer does not check approved patterns', "SO_WHAT_RULE + PATTERNS_REVIEW_RULE + DECISIONS_REVIEW", "SO_WHAT_RULE + DECISIONS_REVIEW"],
   ['the quality evaluator does not check approved patterns', "PATTERNS_REVIEW_RULE + CONTEXT_DISCIPLINE,", "CONTEXT_DISCIPLINE,"],
+  ['decision review runs with the flag off', "const decisionsOn = !!(input.capabilities && input.capabilities.decisions)", "const decisionsOn = true"],
+  ['the Architect is not asked for decisions', "${PATTERNS_PLAN_RULE}${DECISIONS_RULE}", "${PATTERNS_PLAN_RULE}"],
+  ['a plan revision forgets the decisions', "PATTERNS_NOTE + PATTERNS_PLAN_RULE + DECISIONS_RULE,", "PATTERNS_NOTE + PATTERNS_PLAN_RULE,"],
+  ['the build starts with decisions still open', "if (openDecisions.length) {", "if (false) {"],
+  ['a required decision nobody answered does not stop the build', " || (!d.state && d.class === 'required')", ""],
+  ['the reviewer does not check the decisions', "PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + readOnlyRule", "PATTERNS_REVIEW_RULE + readOnlyRule"],
+  ['the build does not hear the decisions', "  (planDecisionList.length\n", "  (false\n"],
+  ['the plan gate does not count the decisions', "decisions: decisionsOn ? (plan.decisions || []).reduce(", "decisions: false ? (plan.decisions || []).reduce("],
   ['architecture rules run with the flag off', "const fitnessOn = !!(input.capabilities && input.capabilities.fitness)", "const fitnessOn = true"],
   ['architecture rules run without a plugin root to find the script', "&& !!input.pluginRoot\nconst fitnessRun", "\nconst fitnessRun"],
   ['agents that change code do not run the architecture rules', "const MUTATOR_RULES = TEST_SCOPE_RULE + FITNESS_RULE + CHANNELS", "const MUTATOR_RULES = TEST_SCOPE_RULE + CHANNELS"],
@@ -669,6 +677,46 @@ const FITNESS_MUTATIONS = [
   ['a blocking failure exits 0', "return { code: out.blocking.length ? 1 : 0, out }", "return { code: 0, out }"],
 ]
 
+// Decision review: a person settles the consequential choices before the build, and a changed choice is looked at again.
+const DECISIONS_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/decisions.mjs')
+const DECISIONS_MUTATIONS = [
+  ['an inherited decision with no pattern is approved', "if (d.class === 'inherited' && txt(d.pattern))", "if (d.class === 'inherited')"],
+  ['a chosen option the plan now builds stays under review', "if (was.state === 'reviewing' && was.option && d.recommended === was.option) mark(", "if (false) mark("],
+  ['a revised decision keeps an answer given to the old one', "else if (was.state === 'reviewing' && was.rev !== d.rev) mark(", "else if (false) mark("],
+  ['a changed decision keeps its approval', "else if (['approved', 'delegated'].includes(was.state) && changed) mark(", "else if (false) mark("],
+  ['a rejected decision stays rejected after the plan changes', "else if (['rejected', 'deferred'].includes(was.state) && changed) mark(", "else if (false) mark("],
+  ['a decision that rests on a changed one keeps its approval', "if (SETTLED.has(e.state) && !unanswered(e)) mark(e, 'stale'", "if (false) mark(e, 'stale'"],
+  ['a decision dropped from the plan still counts', "out.push({ ...was, state: 'superseded',", "out.push({ ...was,"],
+  ['decisions that depend on each other in a circle go unreported', "if (stack.has(id)) {", "if (false) {"],
+  ['a dependency missing from the plan goes unreported', "if (!byId.has(p)) out.push({ kind: 'missing'", "if (false) out.push({ kind: 'missing'"],
+  ['a settled decision on a rejected foundation goes unreported', "if (pe && ['rejected', 'deferred'].includes(pe.state)) out.push(", "if (false) out.push("],
+  ['two options that cannot coexist go unreported', "if (od && oe && SETTLED.has(oe.state)", "if (false && od && oe && SETTLED.has(oe.state)"],
+  ['a stale or rejected decision does not block the build', "if (['stale', 'reviewing', 'rejected'].includes(e.state)) return true", "if (false) return true"],
+  ['an unanswered required decision does not block the build', "return d.class === 'required' && !SETTLED.has(e.state)", "return false"],
+  ['an agent answers without naming a person', "if (!txt(by)) throw new UsageError('answer needs --by", "if (false) throw new UsageError('answer needs --by"],
+  ['an answer to an old revision is applied', "if (a.rev !== d.rev) {", "if (false) {"],
+  ['a select with no such option is applied', "if (a.action === 'select' && !optionOf(d, a.option))", "if (false)"],
+  ['a constraint with no text is applied', "if (['constrain', 'custom', 'clarify', 'redesign'].includes(a.action) && !txt(a.text))", "if (false)"],
+  ['a draft approves', "if (!final || a.action === 'comment') {", "if (a.action === 'comment') {"],
+  ['a comment approves', "if (!final || a.action === 'comment') {", "if (!final) {"],
+  ['another option is approved before the plan is rewritten for it', "if (a.action === 'approve' || (a.action === 'select' && a.option === d.recommended))", "if (a.action === 'approve' || a.action === 'select')"],
+  ["a reviewer's constraint is lost", "constraints: [...arr(e.constraints), txt(a.text)]", "constraints: arr(e.constraints)"],
+  ['an answer that needs a plan change sends no revision', "if (line) result.revise.push(line)", "if (false) result.revise.push(line)"],
+  ['a delegated decision hands the build a choice', "e.state === 'delegated' ? null : optionOf(", "optionOf("],
+  ["the build does not get the reviewer's constraints", "constraints: [...arr(d.constraints), ...arr(e.constraints)],", "constraints: arr(d.constraints),"],
+  ['the build is told not to build the chosen option', "(!chosen || o.id !== chosen.id)", "true"],
+  ['a refused answer exits 0', "return { code: result.refused.length ? 1 : 0, out }", "return { code: 0, out }"],
+  ['a blocked build exits 0', "return { code: out.blocking.length || out.contradictions.length ? 1 : 0, out }", "return { code: 0, out }"],
+]
+
+const DECISIONS_PAGE_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/decisions-page.mjs')
+const DECISIONS_PAGE_MUTATIONS = [
+  ['agent text can close the data script', "const jsonForScript = (v) => JSON.stringify(v).replace(", "const jsonForScript = (v) => JSON.stringify(v); const unescaped = (v) => v.replace("],
+  ['an inferred part is not labelled in the diagram', "n && n.inferred ? ' inferred' : ''", "''"],
+  ['a decision shows before the one it rests on', "arr(d.dependsOn).map((id) => byId.get(id)).filter(Boolean).sort((a, b) => rank(a) - rank(b)).forEach(visit)", "void 0"],
+  ['a standalone page does not load the diagram renderer', "if (!standalone) return body", "return body"],
+]
+
 const PLAYBOOK_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/playbook.mjs')
 const PLAYBOOK_MUTATIONS = [
   ['a lesson a bug escaped past waits for a second sighting again',
@@ -703,6 +751,8 @@ const TARGETS = [
   { name: 'harness', src: HARNESS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: HARNESS_MUTATIONS },
   { name: 'patterns', src: PATTERNS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: PATTERNS_MUTATIONS },
   { name: 'fitness', src: FITNESS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: FITNESS_MUTATIONS },
+  { name: 'decisions', src: DECISIONS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: DECISIONS_MUTATIONS },
+  { name: 'decisions-page', src: DECISIONS_PAGE_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: DECISIONS_PAGE_MUTATIONS },
   { name: 'codex-state', src: STATE_SRC, suite: 'scripts/codex-state-scenarios.mjs', mutations: STATE_MUTATIONS },
   { name: 'codex-reviewer-roster', src: REVIEWER_ROSTER, suite: 'scripts/codex-state-scenarios.mjs', mutations: REVIEWER_ROSTER_MUTATIONS },
   { name: 'codex-architect-roster', src: ARCHITECT_ROSTER, suite: 'scripts/codex-state-scenarios.mjs', mutations: ARCHITECT_ROSTER_MUTATIONS },

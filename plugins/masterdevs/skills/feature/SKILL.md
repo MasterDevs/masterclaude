@@ -127,6 +127,19 @@ Do this **in the same sitting as the interview**. The user's attention is alread
 
 Read `RUN_DIR/plan.json` (and `RUN_DIR/requirements.json` for context), then read `${CLAUDE_PLUGIN_ROOT}/references/reporting.md` and follow its **Plan previews** guidance. Choose the smallest useful form for this plan; sentences and diagrams are optional. Include compact decision and verification notes and a link to the full plan. Keep the full steps, resolved patterns, and acceptance criteria in the artifact. Ask the user to **approve, edit, or reject**. Do not proceed until approved. Silence is not an answer.
 
+**Decision review** — only when `capabilities.decisions` is true and the gate returned `decisions`. The plan names the few choices a person should judge; review those instead of the whole plan.
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/decisions.mjs sync --run-dir "<RUN_DIR>"
+```
+
+It keeps earlier answers that still hold and prints `{decisions, byClass, states, blocking, contradictions, reviewMinutes}`. When `blocking` and `contradictions` are both empty, nothing needs a person: give the counts in one line and continue with the preview below. Otherwise:
+
+1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/decisions.mjs page --run-dir "<RUN_DIR>"` writes `RUN_DIR/decisions.html`. Publish it with the Artifact tool with `capabilities: {db: {}}`, and publish the same file path again after each revision so the link stays the same. In chat, give one line: how many decisions need the user, the link, and "press Send decisions, then tell me sent".
+2. When the user says sent, read the `responses/latest` document of that artifact with `ArtifactData`, save it as `RUN_DIR/answers.json`, and run `decisions.mjs answer --run-dir "<RUN_DIR>" --file "<RUN_DIR>/answers.json" --by "<the user>"`.
+3. Act on its output. `refused` lists answers given to an older version of a decision: say which ones and ask again on the page. `revise` lists one change per line for the Architect: run the **Edit** path below with those lines as `comments`, then save the results, run `sync` and `page`, and publish again. A draft (`final: false`) changes nothing: wait for the final answers. Comments are not approvals; say them back in one line.
+4. The plan is approved when `answer` (or `decisions.mjs check`) shows no `blocking` and no `contradictions`. Then go to Step 6 without asking again.
+
 **Surface what the plan assumed but couldn't confirm.** The workflow fact-checks the plan's claims about the code before you ever see it, and returns `claimChecks`:
 
 - **`unverifiable`** — say these out loud, every one. The plan is proceeding on an assumption nobody could settle from this checkout ("the production count was never checked"). This is the cheapest moment in the whole run to resolve one, and often the user simply knows the answer.
@@ -168,6 +181,8 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_
 ```
 
 The manifest is `{research, plan}`, where `plan` holds the summary and each step's title and files. **Pass the manifest, never the whole plan.** The build agents read the full plan from `RUN_DIR/plan.json` themselves; sending a whole plan back through `args` was slow and failed whenever the call had to be sent twice. If the manifest command exits with an error, a hand edit broke one of the files: show the user its one-line message and stop.
+
+With `capabilities.decisions` on, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/decisions.mjs check --run-dir "<RUN_DIR>"` first. Exit 1 means a decision still needs the user or two approved choices contradict: go back to Step 5. The manifest carries the approved choices to every build agent; a build sent with an open required decision returns `outcome: "blocked"`, `reason: "decisions-unresolved"`.
 
 **Mark where the build starts**, so the check after it can see exactly what the build changed:
 
@@ -238,5 +253,6 @@ Feature-run specifics on top of it:
 - **For the record** covers `polishApplied` (say plainly: regression-checked, **not** re-reviewed — that trade is deliberate), `punted` (the backlog this run generated), `deferred`, and any escalations the agents resolved themselves. One line each.
 - **`suiteGreen` is the worktree fingerprint the full test suite last passed on.** It speaks only for the suite — `verifyPassed` covers the live criteria. Do not re-run the suite in this session (before a push, in a pre-push check, when asked "are the tests green?") without first recomputing the fingerprint and comparing: `IDX="$(mktemp -u)"; GIT_INDEX_FILE="$IDX" git add -A >/dev/null && GIT_INDEX_FILE="$IDX" git write-tree; rm -f "$IDX"` (leaves the worktree and real index untouched — stages into a throwaway index). Match → the suite result stands; say so instead of re-running. No match (new edits, a merge, a rebase) → a re-run is justified. A full suite is minutes of wall clock; re-running it on an unchanged tree was one of the largest measured time costs of this loop.
 - **Stats line:** wall clock, agents, `outputTokens`, `RUN_DIR`, and the **interruption count** for this feature — interview and plan gate included. That last number is the metric this design optimizes, so it belongs in every report.
+- **Decision review** (when it ran): the number of decisions a person answered and `reviewMinutes`, from `decisions.mjs check`. Those two numbers, not the plan's length, measure the review.
 - Note pattern/lesson **candidates** were staged, not promoted — one clause, reviewable with `/masterdevs:playbook`.
 - **A bug found after this run is worth recording.** If the user later reports a defect in this feature, offer `/masterdevs:playbook` to record it with its type and the step that should have caught it — that record is what teaches the next run.

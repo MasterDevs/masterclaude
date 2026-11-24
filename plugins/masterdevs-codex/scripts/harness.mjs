@@ -54,6 +54,14 @@ export function git(repo, args, env) {
 }
 export const zsplit = (s) => s.split('\0').filter(Boolean)
 
+// A short, stable mark of a value's content: equal values give equal marks.
+export function revOf(v) {
+  const s = JSON.stringify(v ?? null)
+  let h = 5381
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0
+  return h.toString(36)
+}
+
 // The worktree as one hash: tracked and untracked (not ignored) files, staged or not. It goes
 // through a throwaway index, so the real index and the files are left exactly as they were.
 export function treeFingerprint(repo) {
@@ -266,6 +274,18 @@ export const CONTRACTS = {
     rationale: { type: 'string' },
     examples: { type: 'object' },
     timeoutSeconds: { type: 'number' },
+  },
+  // The review state of one engineering decision in a plan (`scripts/decisions.mjs`). The question and its
+  // options live in plan.json; this is who decided what, against which revision.
+  decision: {
+    id: { type: 'string', required: true },
+    rev: { type: 'string', required: true },
+    state: { type: 'string', required: true, oneOf: ['proposed', 'reviewing', 'approved', 'rejected', 'delegated', 'deferred', 'stale', 'superseded'] },
+    option: { type: 'string' },
+    constraints: { type: 'array' },
+    by: { type: 'string' },
+    at: { type: 'string' },
+    history: { type: 'array', required: true },
   },
   // A person's permission to depart from one version of a pattern, in one place, until a date.
   exception: {

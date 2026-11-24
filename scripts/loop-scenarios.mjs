@@ -1600,6 +1600,87 @@ scenarios.push(
   },
 )
 
+// ── decision review (on when the repository's harness config turns on `decisions`) ──
+const RAW_DECISION = { id: 'D1', class: 'required', question: 'Where does an order total live?', why: 'w', existing: 'e',
+  options: [{ id: 'A', summary: 'store it on the order row' }, { id: 'B', summary: 'compute it on read' }], recommended: 'A', evidence: [] }
+const HANDOFF = [
+  { id: 'D1', question: 'Where does an order total live?', class: 'required', state: 'approved', chosen: 'A: store it on the order row',
+    constraints: ['one transaction per refund'], notThese: ['B: compute it on read'], verify: 'the totals test' },
+  { id: 'D2', question: 'Which cache key?', class: 'delegated', state: 'delegated', constraints: ['expire within a minute'], notThese: [] },
+]
+const DARGS = { ...PARGS, capabilities: { decisions: true } }
+const DBUILD = (decisions) => ({ ...LOOP_ARGS, capabilities: { decisions: true }, approved: { research: RESEARCH, plan: { ...PLAN, decisions } } })
+
+scenarios.push(
+  {
+    name: 'decisions off — the Architect is not asked for decisions, and the gate has no decisions field',
+    args: { ...DARGS, capabilities: {} },
+    responder: planCall(PLAN),
+    expect: ({ result, prompts }) => [
+      [!/Decisions: list in `decisions`/.test(prompts.plan), 'no decision rule with the flag off'],
+      [result.decisions === undefined, 'the gate carries no decisions field'],
+    ],
+  },
+  {
+    name: 'decisions on — the Architect lists the consequential choices, and the gate counts them by class',
+    args: DARGS,
+    responder: planCall({ ...PLAN, decisions: [RAW_DECISION, { ...RAW_DECISION, id: 'D2', class: 'inherited', pattern: 'p' }] }),
+    expect: ({ result, prompts }) => [
+      [/Decisions: list in `decisions`/.test(prompts.plan), 'the Architect is given the decision rule'],
+      [/Never ask about a routine detail/.test(prompts.plan), 'routine details are not decisions'],
+      [/keep today's behavior as one when it is viable/.test(prompts.plan), 'the status quo is an option'],
+      [/`inferred` on a part you did not read/.test(prompts.plan), 'diagrams label what they infer'],
+      [JSON.stringify(result.decisions) === JSON.stringify({ required: 1, inherited: 1 }), `got ${JSON.stringify(result.decisions)}`],
+    ],
+  },
+  {
+    name: 'decisions on — a plan sent back for a refuted claim is still asked for its decisions',
+    args: DARGS,
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' || l === 'plan:revised' ? PLAN
+      : l.startsWith('verify-plan') ? claimsBad : null),
+    expect: ({ prompts }) => [
+      [/Decisions: list in `decisions`/.test(prompts['plan:revised'] || ''), 'the revised plan keeps the decision rule'],
+    ],
+  },
+  {
+    name: 'decisions on — the build refuses to start while a required decision is open',
+    args: DBUILD([{ ...HANDOFF[0], state: 'proposed', blocking: true }, HANDOFF[1]]),
+    responder: qbuild,
+    expect: ({ result, calls }) => [
+      [result.outcome === 'blocked' && result.reason === 'decisions-unresolved', `got ${result.outcome}/${result.reason}`],
+      [JSON.stringify(result.openDecisions) === '["D1"]', `got ${JSON.stringify(result.openDecisions)}`],
+      [!calls.some((c) => c.startsWith('implement')), 'no engineer starts'],
+    ],
+  },
+  {
+    name: 'decisions on — a plan passed whole, with nobody having reviewed its required decision, does not build',
+    args: { ...DBUILD([RAW_DECISION]), approved: { research: RESEARCH, plan: { ...PLAN, decisions: [RAW_DECISION] } } },
+    responder: qbuild,
+    expect: ({ result }) => [[result.outcome === 'blocked', `got ${result.outcome}`]],
+  },
+  {
+    name: 'decisions on — every build agent gets the approved choices, their constraints, and what not to build',
+    args: DBUILD(HANDOFF),
+    responder: qbuild,
+    expect: ({ result, prompts }) => [
+      [/D1 Where does an order total live\? → build A: store it on the order row; constraints: one transaction per refund; do not build: B: compute it on read; verify: the totals test/.test(prompts['implement:1']),
+        'the engineer holds to the chosen option'],
+      [/D2 Which cache key\? → yours to choose; constraints: expire within a minute/.test(prompts['implement:1']), 'a delegated choice is the engineer\'s, inside its constraints'],
+      [/Engineering decisions a person approved[\s\S]*do not build: B: compute it on read/.test(prompts['review:reviewer:1']), 'the reviewer checks the code against the same choices'],
+      [result.outcome === 'passed', `got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'decisions off — decisions in a plan change nothing in the build',
+    args: { ...DBUILD([{ ...HANDOFF[0], blocking: true }]), capabilities: {} },
+    responder: qbuild,
+    expect: ({ result, prompts }) => [
+      [!/Engineering decisions/.test(prompts['implement:1']), 'no decision text reaches the build'],
+      [result.outcome === 'passed', `got ${result.outcome}`],
+    ],
+  },
+)
+
 // ── runner ──────────────────────────────────────────────────────────────────
 let failed = 0
 for (const s of scenarios) {

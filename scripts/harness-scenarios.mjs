@@ -17,6 +17,7 @@ const SCRIPT = path.join(ROOT, 'plugins/masterdevs/scripts/harness.mjs')
 const { validate, overallOutcome, updateExecution, validateConfig, planFiles } = await import(SCRIPT)
 const PATTERNS = path.join(ROOT, 'plugins/masterdevs/scripts/patterns.mjs')
 const FITNESS = path.join(ROOT, 'plugins/masterdevs/scripts/fitness.mjs')
+const DECISIONS = path.join(ROOT, 'plugins/masterdevs/scripts/decisions.mjs')
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'masterdevs-harness-'))
 const env = {
   ...process.env,
@@ -107,6 +108,52 @@ function fitnessRepo(extra = {}) {
   })
 }
 const violation = (r, id) => r.json.records.find((x) => x.check === id)
+
+// Decision review: a twelve-step plan for an orders service that holds five decisions, two of them
+// needing a person. D3 rests on D1; D3's option A cannot be built with D1's option B.
+const opt = (id, summary, o = {}) => ({ id, summary, components: ['orders'], benefits: 'b', drawbacks: 'd',
+  failureModes: 'f', operations: 'o', compatibility: 'c', complexity: 'low', ...o })
+const DEC = {
+  D1: { id: 'D1', class: 'required', question: 'Where does an order total live?', why: 'every refund and report reads it',
+    existing: 'computed in three places', options: [opt('A', 'store the total on the order row'), opt('B', 'compute the total on read')],
+    recommended: 'A', evidence: ['src/orders.js:12 sums line items'], dependsOn: [], verify: 'the totals test',
+    diagrams: [{ title: 'Order totals', kind: 'entity', shows: 'A', nodes: [{ id: 'order', label: 'Order', ref: 'src/orders.js' },
+      { id: 'line', label: 'LineItem', inferred: true }], edges: [{ from: 'order', to: 'line', label: 'has' }] }] },
+  D2: { id: 'D2', class: 'inherited', pattern: 'cursor-pagination', question: 'How does the order list page?', why: 'large lists',
+    existing: 'no paging', options: [opt('A', 'an opaque cursor')], recommended: 'A', evidence: ['pattern cursor-pagination v1'] },
+  D3: { id: 'D3', class: 'required', question: 'How does a refund change the total?', why: 'refunds must not drift',
+    existing: 'refunds edit line items', options: [opt('A', 'update the stored total in the refund transaction', { excludes: ['D1:B'] }),
+      opt('B', 'emit an event and recompute')], recommended: 'A', evidence: ['src/refunds.js:40'], dependsOn: ['D1'],
+    diagrams: [{ title: 'Refund flow', kind: 'sequence', shows: 'A', nodes: [{ id: 'api', label: 'Refund API' }, { id: 'db', label: 'Orders table' }],
+      edges: [{ from: 'api', to: 'db', label: 'UPDATE total' }] }] },
+  D4: { id: 'D4', class: 'recommended', question: 'Cache the totals?', why: 'reports are slow', existing: 'no cache',
+    options: [opt('A', 'no cache'), opt('B', 'a read-through cache')], recommended: 'A', evidence: ['reports run nightly'] },
+  D5: { id: 'D5', class: 'informational', question: 'Totals use integer cents', why: 'as today', existing: 'cents',
+    options: [opt('A', 'integer cents')], recommended: 'A', evidence: ['src/money.js'] },
+}
+const decisionPlan = (over = {}, extra = {}) => ({ summary: 'Store order totals and keep them right through refunds',
+  steps: Array.from({ length: 12 }, (_, i) => ({ title: `step ${i + 1}`, files: ['src/orders.js'] })),
+  decisions: Object.values({ ...DEC, ...over }).filter(Boolean), ...extra })
+function decisionRun(plan = decisionPlan()) {
+  const dir = fs.mkdtempSync(path.join(scratch, 'decide-'))
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan))
+  return dir
+}
+const replan = (dir, plan) => fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(plan))
+function decide(dir, ...args) {
+  const r = spawnSync(process.execPath, [DECISIONS, ...args, '--run-dir', dir], { cwd: dir, env, encoding: 'utf8' })
+  return { status: r.status, json: r.status === 2 ? null : JSON.parse(r.stdout), stderr: r.stderr }
+}
+function answer(dir, answers, final = true, by = 'a reviewer') {
+  const file = path.join(dir, `answers-${Math.random().toString(36).slice(2)}.json`)
+  fs.writeFileSync(file, JSON.stringify({ schema: 'answers/1', final, minutes: 3, answers }))
+  return by ? decide(dir, 'answer', '--file', file, '--by', by) : decide(dir, 'answer', '--file', file)
+}
+const revs = (dir) => Object.fromEntries(JSON.parse(fs.readFileSync(path.join(dir, 'plan.json'), 'utf8')).decisions
+  .map((d) => [d.id, (decisionsApi.planDecisions({ decisions: [d] })[0] || {}).rev]))
+const stateOf = (dir) => Object.fromEntries(JSON.parse(fs.readFileSync(path.join(dir, 'decisions.json'), 'utf8')).decisions.map((e) => [e.id, e.state]))
+const decisionsApi = await import(DECISIONS)
+const decisionsPage = await import(path.join(ROOT, 'plugins/masterdevs/scripts/decisions-page.mjs'))
 
 const EVIDENCE = { schema: 'evidence/1', source: 'test', revision: 'abc123', testId: 'orders.test.js::totals',
   observation: 'total is 30 for two items', provenance: 'npm test', confidence: 'high' }
@@ -506,6 +553,147 @@ try {
     write(repo, { '.masterdevs/rules/baseline.json': JSON.stringify({ 'no-db-in-views': { by: 'someone', at: '2026-01-01',
       violations: ['src/views/legacy.js::views must not use the database directly'] } }) })
     assert.equal(fitness(repo, 'run').status, 1, 'a hand-written baseline is ignored for a critical rule')
+  })
+
+  scenario('decisions: a twelve-step plan comes down to two questions; a pattern-settled one asks nobody', () => {
+    const dir = decisionRun()
+    const first = decide(dir, 'sync')
+    assert.equal(first.status, 0)
+    assert.equal(first.json.decisions, 5)
+    assert.deepEqual(first.json.blocking, ['D1', 'D3'])
+    assert.deepEqual(stateOf(dir), { D1: 'proposed', D2: 'approved', D3: 'proposed', D4: 'proposed', D5: 'proposed' })
+    assert.equal(decide(dir, 'check').status, 1, 'the build waits for the required decisions')
+    for (const e of JSON.parse(fs.readFileSync(path.join(dir, 'decisions.json'), 'utf8')).decisions) {
+      assert.deepEqual(validate('decision', JSON.parse(JSON.stringify(e))), [], `${e.id} has the decision/1 shape`)
+    }
+    // A routine plan, with nothing a person must decide, needs no review at all.
+    const routine = decisionRun(decisionPlan({ D1: null, D3: null }))
+    decide(routine, 'sync')
+    assert.equal(decide(routine, 'check').status, 0)
+  })
+
+  scenario('decisions: the page shows one question at a time, foundations first, and keeps agent text inert', () => {
+    const dir = decisionRun(decisionPlan({ D4: { ...DEC.D4, question: '</script><img src=x onerror=alert(1)>', recommended: '</script>A' } }))
+    decide(dir, 'sync')
+    assert.equal(decide(dir, 'page').status, 0)
+    const html = fs.readFileSync(path.join(dir, 'decisions.html'), 'utf8')
+    assert.ok(!html.includes('<img src=x'), 'agent text is escaped')
+    assert.ok(!/<!doctype/i.test(html), 'an artifact page carries no document skeleton of its own')
+    assert.equal((html.match(/<article class="card"/g) || []).length, 5)
+    assert.ok(html.indexOf('id="d-D1"') < html.indexOf('id="d-D3"'), 'a decision comes after the one it rests on')
+    assert.match(html, /<pre class="mermaid">erDiagram/)
+    assert.match(html, /<pre class="mermaid">sequenceDiagram/)
+    assert.match(html, /LineItem_inferred \{/, 'an inferred part is labelled in the diagram')
+    assert.match(html, /<b>LineItem<\/b> <span class="tag">inferred<\/span>/, 'and in its parts list')
+    assert.match(html, /<code>src\/orders\.js<\/code>/, 'a part names where it is in the code')
+    assert.match(html, /<b>2<\/b> Blocking/)
+    assert.match(html, /Comment \(not an approval\)/)
+    const data = JSON.parse(html.match(/<script id="data" type="application\/json">(.*?)<\/script>/)[1])
+    assert.deepEqual(data.decisions.map((d) => d.id), ['D1', 'D3', 'D4', 'D2', 'D5'])
+    assert.deepEqual(decisionsPage.ordered([{ id: 'X', class: 'required', dependsOn: ['Y'] }, { id: 'Y', class: 'recommended' }])
+      .map((d) => d.id), ['Y', 'X'], 'a foundation comes first even from a later class')
+    decide(dir, 'page', '--standalone', '--out', path.join(dir, 'local.html'))
+    assert.match(fs.readFileSync(path.join(dir, 'local.html'), 'utf8'), /^<!doctype html>[\s\S]*mermaid@10\.9\.1/)
+  })
+
+  scenario('decisions: approvals unblock the build, a draft or a comment approves nothing, and the build gets the choices', () => {
+    const dir = decisionRun()
+    decide(dir, 'sync')
+    const r = revs(dir)
+    assert.equal(answer(dir, [{ id: 'D1', rev: r.D1, action: 'approve' }], false).status, 0)
+    assert.equal(stateOf(dir).D1, 'proposed', 'a draft changes no state')
+    answer(dir, [{ id: 'D1', rev: r.D1, action: 'comment', comment: 'looks right' }])
+    assert.equal(stateOf(dir).D1, 'proposed', 'a comment is not an approval')
+    assert.equal(answer(dir, [{ id: 'D1', rev: r.D1, action: 'approve' }], true, null).status, 2, 'only a named person decides')
+    const done = answer(dir, [{ id: 'D1', rev: r.D1, action: 'approve' },
+      { id: 'D3', rev: r.D3, action: 'constrain', text: 'one transaction per refund' }])
+    assert.equal(done.status, 0)
+    assert.deepEqual(done.json.blocking, [])
+    assert.deepEqual(done.json.revise, [], 'approving what the plan says needs no revision')
+    assert.equal(done.json.reviewMinutes, 9)
+    assert.equal(decide(dir, 'check').status, 0)
+    const h = decide(dir, 'handoff').json
+    const d3 = h.find((x) => x.id === 'D3')
+    assert.equal(d3.chosen, 'A: update the stored total in the refund transaction')
+    assert.deepEqual(d3.constraints, ['one transaction per refund'])
+    assert.deepEqual(d3.notThese, ['B: emit an event and recompute'])
+    assert.equal(h.find((x) => x.id === 'D4').state, 'proposed', 'an unanswered recommendation goes with its recommendation')
+    assert.ok(!h.some((x) => x.id === 'D5'), 'information needs no handoff')
+    assert.equal(h.find((x) => x.id === 'D1').verify, 'the totals test')
+  })
+
+  scenario('decisions: choosing another option revises the plan, and only the decisions resting on it reopen', () => {
+    const dir = decisionRun()
+    decide(dir, 'sync')
+    let r = revs(dir)
+    answer(dir, [{ id: 'D1', rev: r.D1, action: 'approve' }, { id: 'D3', rev: r.D3, action: 'approve' },
+      { id: 'D4', rev: r.D4, action: 'approve' }])
+    const chose = answer(dir, [{ id: 'D1', rev: r.D1, action: 'select', option: 'B' }])
+    assert.equal(chose.status, 0)
+    assert.equal(chose.json.revise.length, 1)
+    assert.match(chose.json.revise[0], /^D1 .*build option B — compute the total on read — instead of A/)
+    assert.deepEqual(chose.json.blocking, ['D1'], 'the build waits for the revised plan')
+    // An answer given to the decision before this revision is refused.
+    replan(dir, decisionPlan({ D1: { ...DEC.D1, recommended: 'B', diagrams: [{ ...DEC.D1.diagrams[0], shows: 'B' }] } }))
+    const s = decide(dir, 'sync').json
+    assert.deepEqual(stateOf(dir), { D1: 'approved', D2: 'approved', D3: 'stale', D4: 'approved', D5: 'proposed' })
+    assert.deepEqual(s.blocking, ['D3'])
+    const late = answer(dir, [{ id: 'D1', rev: r.D1, action: 'approve' }])
+    assert.equal(late.status, 1)
+    assert.match(late.json.refused[0].why, /changed since this answer/)
+    // Re-approving D3's option A now contradicts D1's option B: reconciliation stops.
+    r = revs(dir)
+    const clash = answer(dir, [{ id: 'D3', rev: r.D3, action: 'approve' }])
+    assert.equal(clash.json.contradictions[0].kind, 'excludes')
+    assert.equal(decide(dir, 'check').status, 1)
+    // A decision the plan no longer holds is kept, as superseded.
+    replan(dir, decisionPlan({ D1: { ...DEC.D1, recommended: 'B' }, D4: null }))
+    decide(dir, 'sync')
+    assert.equal(stateOf(dir).D4, 'superseded')
+  })
+
+  scenario('decisions: a question or a redesign goes to the Architect and reopens on its answer; cycles and missing files stop', () => {
+    const dir = decisionRun()
+    decide(dir, 'sync')
+    const r = revs(dir)
+    const asked = answer(dir, [{ id: 'D4', rev: r.D4, action: 'clarify', text: 'how slow are reports today?' }])
+    assert.match(asked.json.revise[0], /^D4 .*asks — how slow are reports today\?.*clarifications/)
+    assert.equal(answer(dir, [{ id: 'D4', rev: r.D4, action: 'clarify' }]).status, 1, 'a question needs text')
+    assert.ok(decide(dir, 'check').json.blocking.includes('D4'), 'a decision sent back waits for its answer')
+    replan(dir, decisionPlan({ D4: { ...DEC.D4, clarifications: [{ question: 'how slow are reports today?', answer: '40 s' }] } }))
+    decide(dir, 'sync')
+    assert.equal(stateOf(dir).D4, 'proposed')
+    const cyc = decisionRun(decisionPlan({ D1: { ...DEC.D1, dependsOn: ['D3'] } }))
+    decide(cyc, 'sync')
+    assert.equal(decide(cyc, 'check').json.contradictions[0].kind, 'cycle')
+    const empty = fs.mkdtempSync(path.join(scratch, 'decide-empty-'))
+    assert.equal(decide(empty, 'sync').status, 2, 'no plan.json is a usage error')
+    assert.equal(decide(decisionRun(), 'check').status, 2, 'no decisions.json yet is a usage error, not a pass')
+  })
+
+  scenario('decisions: a changed answer is looked at again, a broken foundation stops the build, and a delegated decision names no choice', () => {
+    const dir = decisionRun(decisionPlan({ D2: { ...DEC.D2, pattern: undefined } }))
+    decide(dir, 'sync')
+    assert.equal(stateOf(dir).D2, 'proposed', 'an inherited decision with no pattern is not approved')
+    let r = revs(dir)
+    assert.match(answer(dir, [{ id: 'D1', rev: r.D1, action: 'select', option: 'Z' }]).json.refused[0].why, /no option "Z"/)
+    answer(dir, [{ id: 'D1', rev: r.D1, action: 'approve' }, { id: 'D4', rev: r.D4, action: 'reject' }])
+    replan(dir, decisionPlan({ D1: { ...DEC.D1, recommended: 'B' }, D4: { ...DEC.D4, recommended: 'B' } }))
+    decide(dir, 'sync')
+    assert.equal(stateOf(dir).D1, 'stale', 'the Architect changed an approved choice')
+    assert.equal(stateOf(dir).D4, 'proposed', 'a rejected decision with a new recommendation is asked again')
+    const fresh = decisionRun()
+    decide(fresh, 'sync')
+    r = revs(fresh)
+    const out = answer(fresh, [{ id: 'D1', rev: r.D1, action: 'reject' }, { id: 'D3', rev: r.D3, action: 'approve' },
+      { id: 'D4', rev: r.D4, action: 'delegate' }])
+    assert.ok(out.json.contradictions.some((c) => c.kind === 'foundation' && c.ids.join() === 'D3,D1'), 'D3 rests on a rejected D1')
+    const d4 = decide(fresh, 'handoff').json.find((x) => x.id === 'D4')
+    assert.equal(d4.state, 'delegated')
+    assert.equal(d4.chosen, undefined, 'a delegated decision leaves the choice to the build')
+    const lost = decisionRun(decisionPlan({ D3: { ...DEC.D3, dependsOn: ['D9'] } }))
+    decide(lost, 'sync')
+    assert.ok(decide(lost, 'check').json.contradictions.some((c) => c.kind === 'missing' && c.ids.join() === 'D3,D9'))
   })
 
   scenario('record writes a valid execution.json; protected without a checkpoint is a usage error', () => {

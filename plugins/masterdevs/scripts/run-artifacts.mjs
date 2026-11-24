@@ -21,6 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { handoff } from './decisions.mjs'
 
 // Which agent labels carry each artifact. Retries and revisions come later in the journal than the
 // first attempt, so "last successful result in journal order" picks the newest good one.
@@ -107,7 +108,7 @@ export function changesFrom(result) {
 
 // What the next workflow call receives in place of the full plan: enough to route and brief agents,
 // with paths to the full files for any agent that needs the detail.
-export function manifestFrom({ requirements, plan }, runDir) {
+export function manifestFrom({ requirements, plan, decisions }, runDir) {
   const dir = path.resolve(runDir)
   const r = requirements || {}
   const research = {
@@ -127,6 +128,8 @@ export function manifestFrom({ requirements, plan }, runDir) {
       })),
       // Approved patterns pinned at their versions: small, and every build agent needs them.
       ...(Array.isArray(plan.patterns) && plan.patterns.length ? { patterns: plan.patterns } : {}),
+      // The reviewed decisions, as the build must hold to them (scripts/decisions.mjs handoff).
+      ...(Array.isArray(decisions) && decisions.length ? { decisions } : {}),
     }
   }
   return { research, plan: p }
@@ -255,7 +258,13 @@ function manifest(runDir) {
   if (!fs.existsSync(path.join(dir, 'requirements.json'))) stop(`${path.join(dir, 'requirements.json')} not found; run the extract step first.`)
   const requirements = readArtifact(dir, 'requirements')
   const plan = readArtifact(dir, 'plan')
-  return manifestFrom({ requirements, plan }, dir)
+  // A plan with decisions is built only from their reviewed state: no decisions.json means nobody reviewed
+  // them, and the build guard then treats every required one as open.
+  const stateFile = path.join(dir, 'decisions.json')
+  const decisions = plan && Array.isArray(plan.decisions) && plan.decisions.length
+    ? (fs.existsSync(stateFile) ? handoff(plan, JSON.parse(fs.readFileSync(stateFile, 'utf8'))) : plan.decisions)
+    : undefined
+  return manifestFrom({ requirements, plan, decisions }, dir)
 }
 
 function parseArgs(argv) {

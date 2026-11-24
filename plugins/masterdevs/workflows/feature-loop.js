@@ -270,6 +270,38 @@ const CLAIMS = { type: 'array', items: {
   },
 } }
 
+const str = { type: 'string' }
+const strs = { type: 'array', items: str }
+const DIAGRAM = {
+  type: 'object', additionalProperties: false, required: ['title', 'kind', 'shows', 'nodes', 'edges'],
+  properties: {
+    title: str, kind: { type: 'string', enum: ['flow', 'sequence', 'state', 'entity'] },
+    shows: str,   // "current", or the id of the option it draws
+    nodes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label'], properties: {
+      id: str, label: str, ref: str,   // ref: file and symbol in the code
+      change: { type: 'string', enum: ['same', 'new', 'changed', 'removed'] }, inferred: { type: 'boolean' } } } },
+    edges: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['from', 'to'],
+      properties: { from: str, to: str, label: str } } },
+  },
+}
+const DECISIONS = { type: 'array', items: {
+  type: 'object', additionalProperties: false,
+  required: ['id', 'class', 'question', 'why', 'existing', 'options', 'recommended', 'evidence'],
+  properties: {
+    id: str, question: str, problem: str, why: str, existing: str, example: str, uncertainty: str, verify: str,
+    class: { type: 'string', enum: ['required', 'recommended', 'inherited', 'delegated', 'informational'] },
+    pattern: str,     // the approved pattern that settles an inherited decision
+    constraints: strs, evidence: strs, dependsOn: strs,
+    options: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'summary'], properties: {
+      id: str, summary: str, components: strs, benefits: str, drawbacks: str, failureModes: str, operations: str,
+      compatibility: str, complexity: str, excludes: strs } } },   // excludes: "D2:B" — cannot be built with that choice
+    recommended: str,
+    diagrams: { type: 'array', items: DIAGRAM },
+    clarifications: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['question', 'answer'],
+      properties: { question: str, answer: str } } },
+  },
+} }
+
 const PLAN_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['summary', 'steps', 'lenses', 'claims'],
   properties: {
@@ -285,6 +317,9 @@ const PLAN_SCHEMA = {
         deviation: { type: 'string' },   // empty when followed as written; else what departs and why
       },
     } },
+    // The few consequential choices a person should judge, instead of reading every step. Only when the
+    // `decisions` capability is on; scripts/decisions.mjs keeps their review state.
+    decisions: DECISIONS,
     steps: { type: 'array', items: {
       type: 'object', additionalProperties: false,
       required: ['title', 'intent', 'files', 'acceptance', 'reuse', 'tests'],
@@ -641,6 +676,38 @@ const PATTERNS_REVIEW_RULE = patternsOn
     `pinned deviations nor a matched exception permits. Cite the pattern id and constraint id, with the line.`
   : ``
 
+// ── Decision review (on when the repository's harness config turns on `decisions`) ──
+// The plan names the few choices a person should judge; scripts/decisions.mjs keeps their review state,
+// draws the review page, and hands the approved choices to the build.
+const decisionsOn = !!(input.capabilities && input.capabilities.decisions)
+const DECISIONS_RULE = decisionsOn
+  ? `\n\nDecisions: list in \`decisions\` the choices a staff engineer should judge instead of reading every step — ` +
+    `boundaries, data models, APIs, workflows and state, ownership, dependencies, persistence, transactions, errors, ` +
+    `authorization, concurrency, performance, compatibility, migrations, verification, operations — that this ` +
+    `plan makes explicitly or implicitly. Read the related code first. One question per decision; one decision for ` +
+    `choices with a shared cause. Never ask about a routine detail. \`class\`: "required" when a wrong choice is ` +
+    `costly to undo and the evidence does not settle it; "recommended" when it helps to look; "inherited" when an ` +
+    `approved pattern settles it (name it in \`pattern\`); "delegated" when any option inside the constraints is ` +
+    `fine; "informational" otherwise. Each option is real — keep today's behavior as one when it is viable — with ` +
+    `the components it changes, benefits, disadvantages, how it fails, operation, compatibility and effort. ` +
+    `\`recommended\` is the option the steps are written on; never favor it without evidence. Give a concrete ` +
+    `\`example\` (a request, a row, a failure path) when it makes the trade-off clear. Draw \`diagrams\` for a ` +
+    `decision about structure or execution — today and each option worth drawing — with only the parts that ` +
+    `matter, each part's \`ref\` (file:symbol), and \`inferred\` on a part you did not read. \`dependsOn\` lists ` +
+    `the decisions this one rests on; \`excludes\` on an option names a choice it cannot be built with. Keep ` +
+    `each decision's id when you revise the plan; answer a reviewer's question in that decision's ` +
+    `\`clarifications\`.`
+  : ``
+// What the build holds to, from the handoff the skill passes (or the plan's own decisions when the whole
+// plan is passed inline, where every choice is still its recommendation).
+const decisionLines = (ds) => ds.filter((d) => d.class !== 'informational').map((d) => {
+  const chosen = d.chosen || (d.state !== 'delegated' && d.class !== 'delegated' && (d.options || []).filter((o) => o.id === d.recommended).map((o) => `${o.id}: ${o.summary}`)[0])
+  const not = d.notThese || (d.options || []).filter((o) => o.id !== d.recommended).map((o) => `${o.id}: ${o.summary}`)
+  return `- ${d.id} ${d.question} → ${chosen ? `build ${chosen}` : `yours to choose`}` +
+    `${(d.constraints || []).length ? `; constraints: ${d.constraints.join('; ')}` : ``}` +
+    `${chosen && not.length ? `; do not build: ${not.join(' | ')}` : ``}${d.verify ? `; verify: ${d.verify}` : ``}`
+})
+
 // ── Architecture rules (on when the repository's harness config turns on `fitness`) ──
 // The repository's own tools check its engineering rules (scripts/fitness.mjs). A rule blocks only when
 // an approved pattern makes it mandatory; the script decides that, so these prompts only run it and obey.
@@ -944,7 +1011,7 @@ if (startFrom === 'quality') {
     `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
     assumptionsBlock() +
     commentsBlock(planFilePath) +
-    `${playbookNote}${PATTERNS_NOTE}${PATTERNS_PLAN_RULE}\n\n` +
+    `${playbookNote}${PATTERNS_NOTE}${PATTERNS_PLAN_RULE}${DECISIONS_RULE}\n\n` +
     `Prioritize, in order: correct design patterns, modularity, reusability, maintainability, readability. RESOLVE ` +
     `the design — for each step inline concrete \`guidance\` (the pattern/refactor and HOW to apply it here), so the ` +
     `engineer never loads the catalog. Reuse existing abstractions over inventing new ones. Be TERSE — a spec, not ` +
@@ -1085,7 +1152,7 @@ if (startFrom === 'quality') {
       `Rework every step that depended on a refuted claim — the fix is often structural, not a one-line ` +
       `correction, so do not simply patch the wording. Leave steps that did not depend on them byte-identical. ` +
       `Return the COMPLETE revised plan.\n\n` + CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + PLAN_SIZE_RULE +
-      PATTERNS_NOTE + PATTERNS_PLAN_RULE,
+      PATTERNS_NOTE + PATTERNS_PLAN_RULE + DECISIONS_RULE,
       { label: 'plan:revised', phase: 'Plan', schema: PLAN_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
     )
     if (!revised || !revised.steps || !revised.steps.length) break
@@ -1123,6 +1190,8 @@ if (startFrom === 'quality') {
     claimChecks,
     // Each pattern the plan follows at its pinned version. A non-empty `deviation` is the user's call.
     patterns: patternsOn ? (plan.patterns || []) : undefined,
+    // How many choices a person is asked to judge, by class. The review itself runs on scripts/decisions.mjs.
+    decisions: decisionsOn ? (plan.decisions || []).reduce((n, d) => ({ ...n, [d.class]: (n[d.class] || 0) + 1 }), {}) : undefined,
     criteriaIssues,   // survivors are `unverifiable` only — blocking kinds returned above
     planRevised: planRevisions > 0,
     agentFailures,    // checks that got no answer: their silence is not a pass
@@ -1142,6 +1211,18 @@ if (!planInline && !planFilePath) {
   throw new Error('feature-loop: approved.plan holds step titles only, so args.runDir must name the folder that holds plan.json')
 }
 
+// No build while a choice a person must make is open: the same rule as the plan gate, one decision at a time.
+const planDecisionList = decisionsOn ? (plan.decisions || []) : []
+const openDecisions = planDecisionList.filter((d) => d.blocking === true || (!d.state && d.class === 'required')).map((d) => d.id)
+if (openDecisions.length) {
+  log(`Build stopped: ${openDecisions.length} decision(s) still need a person`)
+  return { outcome: 'blocked', reason: 'decisions-unresolved', openDecisions }
+}
+const DECISIONS_REVIEW = planDecisionList.length
+  ? `\n\nEngineering decisions a person approved. Report code that builds an option a decision rules out or breaks ` +
+    `its constraints, citing the decision id:\n${decisionLines(planDecisionList).join('\n')}`
+  : ``
+
 const planBlock = `Plan summary: ${plan.summary}\n\nSteps:\n` + plan.steps.map((s, i) => planInline
   ? `${i + 1}. ${s.title}\n   intent: ${s.intent}\n   files: ${(s.files || []).join(', ')}\n   guidance: ${(s.guidance || []).join(' | ') || '—'}\n` +
     `   reuse: ${(s.reuse || []).join(' | ') || '—'}\n   acceptance: ${(s.acceptance || []).join('; ')}`
@@ -1153,6 +1234,10 @@ const planBlock = `Plan summary: ${plan.summary}\n\nSteps:\n` + plan.steps.map((
     ? `\n\nApproved patterns this plan follows (read each with \`${patternsCli} show <id>\` and keep its mandatory ` +
       `constraints; a departure the plan does not list goes in your notes, with the reason):\n` +
       plan.patterns.map((p) => `- ${p.id} v${p.version}: ${p.use}${p.deviation ? ` — approved deviation: ${p.deviation}` : ``}`).join('\n')
+    : ``) +
+  (planDecisionList.length
+    ? `\n\nEngineering decisions (a person reviewed these; build the chosen option, keep its constraints, and put a ` +
+      `departure in \`escalations\`):\n${decisionLines(planDecisionList).join('\n')}`
     : ``)
 // Agents used to go hunting for a plan file that did not exist. Now there may be exactly one.
 const PLAN_FILE_RULE = planInline
@@ -1424,7 +1509,7 @@ while (startFrom !== 'quality' && iteration < MAX_ITERATIONS) {
         `the rest. Security, performance and correctness still cover the whole change.\n` : ``) +
       `Adversarial stance: report only defects that survive scrutiny. Stage any recurring-miss lesson to ` +
       `${playbookDir}/lessons/<lens>.candidates.md (never a promoted lane). Return findings.\n\n` +
-      SO_WHAT_RULE + PATTERNS_REVIEW_RULE + readOnlyRule,
+      SO_WHAT_RULE + PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + readOnlyRule,
       { label: `review:${r.name}:${iteration}`, phase: 'Review', agentType: r.agentType, model: r.model, schema: FINDINGS_SCHEMA }
     )
     if (!out) { noAnswer(`review:${r.name}:${iteration}`); return [] }
