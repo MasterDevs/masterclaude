@@ -3,8 +3,9 @@
 //
 //   tool.call     notes the plan step a workflow agent marks with a Write to its progress file
 //   clock.every   every 5s: re-read this session's run record, fold the marks in, redraw
-//   Pane          draws the run headline, its ETA, and a header plus step marker per live agent
-//   AbovePrompt   a MasterDevs button once this session has a run, which shows or hides the pane
+//   Pane          draws the phase, the plan step, the ETA and what comes next, each said once
+//   AbovePrompt   a MasterDevs button once this session has a run, which shows or hides the pane, and
+//                 beside it a link to the newest review page that waits for the person
 //   /masterdevs-status   shows or hides the pane now, at any width, even mid-turn
 //
 // The pane opens by itself once per run, never taking the keyboard, and closes by itself once when the
@@ -16,14 +17,14 @@ import { read, update } from 'claude-code'
 import { selectRun, viewFor } from './lib/run-status.mjs'
 import { locateSessionDir, readSessionRuns } from './lib/run-source.mjs'
 import { addRuns, estimate, runSpans, scanPastRuns } from './lib/eta.mjs'
-import { progressOf } from './lib/activity.mjs'
+import { progressOf, reviewLabel, reviewOf } from './lib/activity.mjs'
 import { paneLines } from './lib/status-pane.mjs'
 
 const PANE = 'masterdevs-status'
 const COMMAND = 'masterdevs-status'
 const TITLE = 'MasterDevs'
 const PERIOD_MS = 5000
-// The projects-directory scan is the fallback when Claude did not hand over the transcript path and
+// The projects-directory scan is the fallback when the session reports no transcript path and
 // the session's own directory is not where its cwd suggests. Most sessions never run a workflow, so
 // the wait between scans doubles from one minute to ten.
 const SCAN_FIRST_MS = 60000
@@ -37,10 +38,10 @@ const VIEW = { plugin: 'masterdevs', key: 'view' }
 const DISMISSED = { plugin: 'masterdevs', key: 'dismissed' }
 const AUTO_OPENED = { plugin: 'masterdevs', key: 'autoOpened' }
 const SESSION = { plugin: 'masterdevs', key: 'session' }
-const TRANSCRIPT = { plugin: 'masterdevs', key: 'transcript' }
 const LAUNCHES = { plugin: 'masterdevs', key: 'launches' }
 const PROGRESS = { plugin: 'masterdevs', key: 'progress' }
 const AUTO_CLOSED = { plugin: 'masterdevs', key: 'autoClosed' }
+const REVIEW = { plugin: 'masterdevs', key: 'review' }
 
 const TONE = {
   title: { bold: true },
@@ -80,7 +81,9 @@ function hostFs($) {
 async function sessionDir($, sessionId, now) {
   if (located.sessionId === sessionId && located.dir) return { dir: located.dir }
   if (located.sessionId !== sessionId) located = { sessionId, dir: null, scanAt: now, scanGap: SCAN_FIRST_MS }
-  const transcript = await read($, TRANSCRIPT)
+  // Where the session says its transcript is; its workflow records sit in a directory beside it.
+  let info = null
+  try { info = await $.session.info() } catch { /* an older Claude Code: fall back to the search */ }
   const scan = now >= located.scanAt
   if (scan) {
     located.scanAt = now + located.scanGap
@@ -90,7 +93,7 @@ async function sessionDir($, sessionId, now) {
   const found = await locateSessionDir(hostFs($), {
     projectsDir: config && `${config}/projects`,
     sessionId,
-    transcriptPath: transcript?.sessionId === sessionId ? transcript.path : null,
+    transcriptPath: info?.transcriptPath || null,
     candidates: [await $.session.cwd(), await $.session.root()],
     scan,
   })
@@ -156,6 +159,7 @@ async function bind($, sessionId) {
   await $.state.set(LAUNCHES, [])
   await $.state.set(PROGRESS, {})
   await $.state.set(AUTO_CLOSED, null)
+  await $.state.set(REVIEW, null)
 }
 
 // A resumed run keeps its id, so the resume counts as a new run to open or close for.
@@ -266,15 +270,6 @@ export const register = (on) => {
     return next(e)
   })
 
-  // Claude tells its settings hooks exactly where the transcript is, on startup, resume and /clear
-  // alike; the session's workflow records sit in a directory beside it.
-  on('classic.SessionStart', async ($, e, next) => {
-    if (typeof e.session_id === 'string' && typeof e.transcript_path === 'string') {
-      await $.state.set(TRANSCRIPT, { sessionId: e.session_id, path: e.transcript_path })
-    }
-    return next(e)
-  }).catch(($, e, next) => next(e))
-
   // A /clear or a resume ends the conversation but not the process, and no session.start follows, so
   // the timer must keep running: the next poll sees the new session id and starts it from nothing.
   // Until then, stop showing the old run.
@@ -307,7 +302,22 @@ export const register = (on) => {
     if (!agent && String(e.tool) === 'Workflow') {
       const result = await next(e)
       const record = result?.result
-      if (record?.workflowName === 'masterdevs-feature-loop' && typeof record.runId === 'string') launched.push(record.runId)
+      if (record?.workflowName === 'masterdevs-feature-loop' && typeof record.runId === 'string') {
+        launched.push(record.runId)
+        // The loop runs again only after the person answered the contract or the plan, so that page no
+        // longer waits for them. A built batch is different: the next batch starts while it is still read.
+        // The review document of the worktree stays too: it is the record of every review, not one page.
+        const waiting = await read($, REVIEW).catch(() => null)
+        if (waiting && (waiting.kind === 'design' || waiting.kind === 'plan')) await $.state.set(REVIEW, null).catch(() => {})
+      }
+      return result
+    }
+    // The main loop publishing a review page: keep its link, so the button always leads to the newest
+    // document that waits for the person.
+    if (!agent && String(e.tool) === 'Artifact') {
+      const result = await next(e)
+      const review = reviewOf(e.tool, e, result)
+      if (review) await $.state.set(REVIEW, review).catch(() => {})
       return result
     }
     if (!agent || !e.tool_use_id) return next(e)
@@ -330,15 +340,24 @@ export const register = (on) => {
   })
 
   // Once this session has a run: one button that shows or hides the pane, above whatever else draws
-  // here. A dismissed pane stops reading the run, so its button names no phase that may be stale.
+  // here. It names the phase only when the pane does not: a pane held back on a narrow terminal, or
+  // closed because the run ended. A dismissed pane stops reading the run, so its button names no
+  // phase that may be stale.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const view = await read($, VIEW)
     if (e.props.hasSurvey || view?.kind !== 'run') return next(e)
-    const where = (await read($, DISMISSED)) ? [] : [view.model.phase || 'starting', view.model.lifecycle.text]
-    const { Box, Button } = $.ui.resolve(e)
+    const pane = (await $.ui.panes().catch(() => [])).find((p) => p.id === PANE)
+    const lc = view.model.lifecycle
+    const where = (pane?.isShown && pane.isPlaced) || (await read($, DISMISSED))
+      ? []
+      : [view.model.phase || 'starting', ...(lc.terminal ? [lc.text] : [])]
+    const review = await read($, REVIEW)
+    const { Box, Button, Link } = $.ui.resolve(e)
     const below = await next(e)
     return h(Box, { flexDirection: 'column' },
-      h(Button, { key: 'masterdevs-toggle', label: [TITLE, ...where].join(' · '), onPress: () => toggle($) }),
+      h(Box, { flexDirection: 'row', gap: 2 },
+        h(Button, { key: 'masterdevs-toggle', label: [TITLE, ...where].join(' · '), onPress: () => toggle($) }),
+        ...(review ? [h(Link, { href: review.url, label: reviewLabel(review) })] : [])),
       below)
   })
 }

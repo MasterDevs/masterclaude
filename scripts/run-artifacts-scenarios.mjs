@@ -56,8 +56,8 @@ const scenario = (name, check) => scenarios.push({ name, check })
 
 // ── pure ────────────────────────────────────────────────────────────────────
 scenario('labels join to results by agentId, in start order', () => {
-  const { agents } = parseJournal(journal(started('a1', 'refine', 'Refine'), started('a2', 'plan'), result('a2', PLAN), result('a1', REQ)))
-  assert.deepEqual(agents.map((a) => [a.agentId, a.label, a.phase, a.state]), [['a1', 'refine', 'Refine', 'done'], ['a2', 'plan', 'Plan', 'done']])
+  const { agents } = parseJournal(journal(started('a1', 'research', 'Research'), started('a2', 'plan'), result('a2', PLAN), result('a1', REQ)))
+  assert.deepEqual(agents.map((a) => [a.agentId, a.label, a.phase, a.state]), [['a1', 'research', 'Research', 'done'], ['a2', 'plan', 'Plan', 'done']])
   assert.equal(agents[1].result.summary, 'add a dialog')
 })
 
@@ -92,7 +92,7 @@ scenario('changesFrom keeps only contract fields', () => {
 
 // ── CLI: extract ────────────────────────────────────────────────────────────
 scenario('a plan with no steps is reported invalid and not written', () => {
-  const f = fixture({ journalText: journal(started('a1', 'refine', 'Refine'), result('a1', REQ), started('a2', 'plan'), result('a2', { summary: 's', steps: [] })) })
+  const f = fixture({ journalText: journal(started('a1', 'research', 'Research'), result('a1', REQ), started('a2', 'plan'), result('a2', { summary: 's', steps: [] })) })
   const r = extract(f)
   assert.equal(r.code, 0, r.err)
   assert.equal(r.json.invalid[0].artifact, 'plan')
@@ -115,9 +115,16 @@ scenario('a journal with only plan agents leaves an existing requirements.json b
   assert.equal(text, JSON.stringify(PLAN, null, 2) + '\n')
 })
 
+scenario('the record of a run from before the first step was renamed still gives its requirements', () => {
+  const f = fixture({ journalText: journal(started('a1', 'refine', 'Refine'), result('a1', REQ), started('a2', 'plan'), result('a2', PLAN)) })
+  const r = extract(f)
+  assert.equal(r.code, 0, r.err)
+  assert.deepEqual(read(path.join(f.runDir, 'requirements.json')).requirements, REQ.requirements)
+})
+
 scenario('gate.json is written for awaiting-plan-approval and carries timing from file mtimes', () => {
   const gate = { outcome: 'awaiting-plan-approval', summary: 's', stepCount: 2 }
-  const f = fixture({ journalText: journal(started('a1', 'refine', 'Refine'), result('a1', REQ), started('a2', 'plan'), result('a2', PLAN)), final: { result: gate } })
+  const f = fixture({ journalText: journal(started('a1', 'research', 'Research'), result('a1', REQ), started('a2', 'plan'), result('a2', PLAN)), final: { result: gate } })
   const t0 = 1_800_000_000
   fs.writeFileSync(path.join(f.live, 'agent-a2.meta.json'), '{}')
   fs.writeFileSync(path.join(f.live, 'agent-a2.jsonl'), '')
@@ -128,7 +135,7 @@ scenario('gate.json is written for awaiting-plan-approval and carries timing fro
   const written = read(path.join(f.runDir, 'gate.json'))
   assert.equal(written.outcome, 'awaiting-plan-approval')
   assert.deepEqual(written.timing, [
-    { label: 'refine', outputChars: JSON.stringify(REQ).length },
+    { label: 'research', outputChars: JSON.stringify(REQ).length },
     { label: 'plan', minutes: 9.4, outputChars: JSON.stringify(PLAN).length },
   ])
   assert.deepEqual(r.json.timing, written.timing)
@@ -147,7 +154,7 @@ scenario('a build result with batch.index 2 writes changes-b2.json with only con
 
 scenario('a stop before the build began is written to gate.json, not to a change review', () => {
   const stopped = { outcome: 'error', reason: 'no-answer', failedAgent: 'plan', notes: 'plan got no answer' }
-  const f = fixture({ journalText: journal(started('a1', 'refine'), result('a1', REQ)), final: { result: stopped, args: {} } })
+  const f = fixture({ journalText: journal(started('a1', 'research'), result('a1', REQ)), final: { result: stopped, args: {} } })
   const r = extract(f)
   assert.equal(r.code, 0, r.err)
   assert.equal(read(path.join(f.runDir, 'gate.json')).failedAgent, 'plan')
@@ -190,8 +197,8 @@ scenario('--manifest is one line, omits researchNotes, keeps step title and file
   assert.equal(r.code, 0, r.err)
   assert.equal(r.out.trim().split('\n').length, 1)
   const m = r.json
-  assert.ok(!('researchNotes' in m.refine))
-  assert.deepEqual(m.refine.openQuestions.map((q) => q.question), ['which color?'])
+  assert.ok(!('researchNotes' in m.research))
+  assert.deepEqual(m.research.openQuestions.map((q) => q.question), ['which color?'])
   assert.deepEqual(m.plan.steps, [{ title: 'Add listener', files: ['a.ts'] }, { title: 'Add dialog', files: ['b.tsx'] }])
   assert.deepEqual(m.plan.batches, [{ title: 'one', steps: [1, 2], why: 'w' }])
   assert.equal(m.plan.path, path.join(path.resolve(dir), 'plan.json'))

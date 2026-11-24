@@ -45,7 +45,7 @@ Attention moved from *after* the handoff to *before* it. See [`evals/BASELINE.md
 brief
   → Interview     ── you're here ────────────────────────────
   → Preflight        one question at a time, each with a guess
-  → Refine           attached. Restate. Explicit yes.
+  → Research         attached. Restate. Explicit yes.
   → Plan             Then: is this checkout fit to work in, and
   → Fact-check       does the plan's story about the code hold?
   → [ you approve ]
@@ -59,14 +59,14 @@ brief
 
 Each phase runs in a **fresh context** seeded only by the previous phase's terse artifact, so no agent inherits another's token bloat.
 
-You read three documents, each on one review page with the same format — overview, detail, a comment on any item, one action to send the comments back: the **design contract** (only when the feature changes a table, an API, a message, a query, an algorithm, a flow, a dependency or a UI surface), the **plan**, and the **change review** of each built batch. A run reports `passed` only when the running feature was exercised; tests alone give `not-proven`.
+You decide on three documents: the **design contract** (only when the feature changes a table, an API, a message, a query, an algorithm, the structure of a workflow, a flow, a dependency or a UI surface), the **plan**, and the **change review** of each built batch. Each one starts as a summary of fewer than 300 words in the session, with a recommended answer: proceed, or review. When you ask for a review, the document opens as a new tab in the one review document of the worktree — a diagram first, one decision for each open question, the detail below, a comment on any part or on any words you select, and one action to send it all back (there is no approve or reject: nothing to change is the go-ahead). The earlier tabs stay, read-only, as the history of what you reviewed. A run reports `passed` only when the running feature was exercised; tests alone give `not-proven`.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `/masterdevs:feature <brief>` | The whole loop. Interviews, plans, stops for approval, then builds unattended. |
-| `/masterdevs:refine <idea>` | Just the interview — turns a fuzzy idea into settled intent. Builds nothing. |
+| `/masterdevs:research <idea>` | Just the interview — turns a fuzzy idea into settled intent. Builds nothing. |
 | `/masterdevs:plan <ask>` | Just the design — a plan to argue with. Builds nothing. |
 | `/masterdevs:review` | Just the review panel over your current diff. No plan or loop needed. |
 | `/masterdevs:hygiene` | Run the repository's own lint, format, type and complexity tools on the files you changed. Never changes logic or weakens a test. |

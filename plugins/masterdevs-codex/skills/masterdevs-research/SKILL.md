@@ -1,9 +1,9 @@
 ---
-name: masterdevs-refine
+name: masterdevs-research
 description: Turn a fuzzy feature idea into a confirmed seven-field intent through a focused interview and brief code-grounding pass. Use when the user wants to settle what to build without planning or implementation.
 ---
 
-# MasterDevs refine
+# MasterDevs research
 
 Resolve `PLUGIN_ROOT` as two directories above this skill. Read `$PLUGIN_ROOT/references/interview.md` completely and run that interview even when the initial idea sounds plausible; the interview is the deliverable.
 

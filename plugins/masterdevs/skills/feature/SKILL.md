@@ -1,15 +1,15 @@
 ---
 name: feature
-description: "Run the full masterdevs feature loop on a brief: interview you until the intent is settled, agree the design contract when the feature changes one, plan it (stop for your approval), then build unattended — Implement → Refactor → Verify ∥ Review → Iterate → Polish — in a single worktree, in reviewable batches when the plan is large, stopping only for a dead end or a plan-conflict. Invoke as /masterdevs:feature <brief>. For one phase on its own, use /masterdevs:refine, /masterdevs:plan, /masterdevs:review, or /masterdevs:hygiene."
+description: "Run the full masterdevs feature loop on a brief: interview you until the intent is settled, agree the design contract when the feature changes one, plan it (stop for your approval), then build unattended — Implement → Refactor → Verify ∥ Review → Iterate → Polish — in a single worktree, in reviewable batches when the plan is large, stopping only for a dead end or a plan-conflict. Invoke as /masterdevs:feature <brief>. For one phase on its own, use /masterdevs:research, /masterdevs:plan, /masterdevs:review, or /masterdevs:hygiene."
 ---
 
 # /masterdevs:feature — orchestrated feature development
 
 You are running the masterdevs feature loop. The user's brief follows the command. Work through these steps in order. Report **outcome first** (per the user's communication rules), demoting mechanism to supporting detail.
 
-The engine is a single RPI-style loop in one worktree — **Refine → Plan → Implement → Refactor → (Verify ∥ Review) → Iterate**, closing with a **Polish** pass — where each phase runs in a fresh context seeded by the prior phase's terse artifact, so context stays small and cheap. Verify and Review run concurrently (both are read-only). The loop buys another round **only** for critical/high findings or a failed verification; medium/low findings are batched into the single closing Polish pass instead. It runs **autonomously**: it stops only when Refine has a blocking question, when Iterate surfaces a plan-conflict, or when it finishes.
+The engine is a single RPI-style loop in one worktree — **Research → Plan → Implement → Refactor → (Verify ∥ Review) → Iterate**, closing with a **Polish** pass — where each phase runs in a fresh context seeded by the prior phase's terse artifact, so context stays small and cheap. Verify and Review run concurrently (both are read-only). The loop buys another round **only** for critical/high findings or a failed verification; medium/low findings are batched into the single closing Polish pass instead. It runs **autonomously**: it stops only when Research has a blocking question, when Iterate surfaces a plan-conflict, or when it finishes.
 
-Three things the user reads, each on one review page in the same format: the **design contract** (only when the feature changes a table, an API, a message, a query, an algorithm, a flow, a dependency or a UI surface), the **plan**, and the **change review** of what was built. Each agent's result is saved once and rendered from that one copy — no agent writes a second, readable version.
+Three things the user decides on: the **design contract** (only when the feature changes a table, an API, a message, a query, an algorithm, the structure of a workflow, a flow, a dependency or a UI surface), the **plan**, and the **change review** of what was built. Each one starts as a short summary in the session. The user proceeds from the summary, or asks for the page: one review document for the worktree, with one tab for each thing that was up for review. Each agent's result is saved once and rendered from that one copy — no agent writes a second, readable version.
 
 ## Step 0 — Resolve paths (do this first)
 
@@ -17,7 +17,7 @@ Three things the user reads, each on one review page in the same format: the **d
 - `DATA_DIR` = `${CLAUDE_PLUGIN_DATA}` if it resolves to a real absolute path; **otherwise fall back** to `~/.claude/plugins/data/masterdevs-masterclaude/` (the `<plugin>-<marketplace>` id; create it). All mutable state lives here — never write learned data under `PLUGIN_ROOT`.
 - `PLAYBOOK_DIR` = `$DATA_DIR/playbook`
 - `ROSTER_PATH` = `$PLAYBOOK_DIR/rosters/reviewers.json`
-- `RUN_DIR` = a **unique-per-run** scratch dir for this run's documents (`requirements.json`, `design.json`, `plan.json`, `gate.json`, `changes.json`, and the review pages rendered from them), outside the user's repo so nothing needs gitignoring. Build it as `$DATA_DIR/runs/<repo-slug>/<run-id>/`, where `<repo-slug>` is the basename of the git toplevel (`git rev-parse --show-toplevel`, falling back to `$(pwd)`) and `<run-id>` is a fresh identifier you generate **now** — a timestamp plus a short random suffix (e.g. `20260724-143512-a3f9`), optionally prefixed with a short kebab slug of the brief. Create it.
+- `RUN_DIR` = a **unique-per-run** scratch dir for this run's documents (`requirements.json`, `design.json`, `plan.json`, `gate.json`, `changes.json`), outside the user's repo so nothing needs gitignoring. Build it as `$DATA_DIR/runs/<repo-slug>/<run-id>/`, where `<repo-slug>` is the basename of the git toplevel (`git rev-parse --show-toplevel`, falling back to `$(pwd)`) and `<run-id>` is a fresh identifier you generate **now** — a timestamp plus a short random suffix (e.g. `20260724-143512-a3f9`), optionally prefixed with a short kebab slug of the brief. Create it. The review document of the worktree is kept beside the run folders, in `$DATA_DIR/runs/<repo-slug>/review/`, so a second run in the same worktree adds its tabs to the same document.
 
 > The Playbook under `$DATA_DIR` is shared across all runs on this machine (that's intentional — it's the cross-run learning), and candidate/lesson **writes there are not locked**, so avoid two runs racing to promote/stage at the exact same moment.
 
@@ -53,7 +53,7 @@ Three things the user reads, each on one review page in the same format: the **d
 
 ## Step 2 — Interview the user until the intent is settled
 
-**This is the highest-leverage step in the whole command.** Read `${CLAUDE_PLUGIN_ROOT}/references/interview.md` and follow it. It is the shared protocol — `/masterdevs:refine` runs the same one standalone.
+**This is the highest-leverage step in the whole command.** Read `${CLAUDE_PLUGIN_ROOT}/references/interview.md` and follow it. It is the shared protocol — `/masterdevs:research` runs the same one standalone.
 
 In short: skip it only if the brief is already self-contained at ~95% confidence (say so in one line if you do); otherwise open with a hypothesis and a confidence number, ask one question at a time with your guess attached, stop when you can predict the answers to your next three questions, restate in seven lines including an explicit **Out of scope** and an explicit **Verify on**, and take only an explicit yes.
 
@@ -83,7 +83,7 @@ Workflow({
 })
 ```
 
-Pass `intent` whenever you interviewed. Refine then treats scope as settled and spends its budget researching the code instead of re-deriving what to build. Omit it only when you skipped the interview. `verifyOn` is the seventh restate line — it becomes the verification's `dataSource`, so the run can say up front whether it can actually reach the data that proves the feature works.
+Pass `intent` whenever you interviewed. Research then treats scope as settled and spends its budget researching the code instead of re-deriving what to build. Omit it only when you skipped the interview. `verifyOn` is the seventh restate line — it becomes the verification's `dataSource`, so the run can say up front whether it can actually reach the data that proves the feature works.
 
 The call returns a **run id** at once and notifies you when the workflow completes. Pass no other option: there is no background flag to set. The status pane opens on its own and shows the current step and the expected finish time; `/masterdevs-status` opens it if the user does not see it. **Do not post status messages while a call runs** — the pane is the status. Speak when the call returns.
 
@@ -109,62 +109,117 @@ These JSON files are the only copies. A person may edit one between calls; the n
 
 **When a model stops answering.** An agent that gets no answer from its model (most often: out of usage credits for that model) stops the run with `outcome: "error"`, `reason: "no-answer"` and the agent's name in `failedAgent`. The contract and the plan are first retried once on a fallback model, so this reaches you only when that also failed. Tell the user in one line which step stopped and the likely cause, and quote the run log's `[<failedAgent>] failed: …` line if `/workflows` shows it. Recommend: fix the credits or switch models, then relaunch with `resumeFromRunId` (same script, same args) so finished agents replay from cache instead of re-running.
 
-## Step 5 — The review page (one format for every stop)
+## Step 5 — Every stop: the summary first, the page on request
 
-Every stop — the design contract, the plan, and each change review — is one page in one format: an overview first, the detail below it, a comment box on every item, and one action that sends all the comments back. Do not paste the document into chat, and do not summarize it at length: the page is the document.
+Every stop — the design contract, the plan, and each change review — goes the same way. Do not paste the document into chat.
 
-**Render it:**
+### 1. Print the summary and ask
 
 ```
-node ${CLAUDE_PLUGIN_ROOT}/scripts/review-page.mjs --run-dir "<RUN_DIR>" --kind design|plan|changes [--batch <n>]
+node ${CLAUDE_PLUGIN_ROOT}/scripts/review-page.mjs --run-dir "<RUN_DIR>" --kind design|plan|changes [--batch <n>] --summary
 ```
 
-It prints `{out, kind, items}`; `out` is the page file.
+It prints `{kind, text, words, recommend, reasons, answers}`. **Print `text` as it is.** Do not rewrite it, and add only the lines the stop sections below name. The script writes it from the same data as the page and keeps it under 300 words. It says what the document does, what in it needs a decision, which answer is recommended, and the answers the user can give. Then end the turn and wait. A change review of a batch is the one exception: see **When the plan has batches**.
 
-**Show it:**
+### 2. Act on the answer
 
-- **Publish `out` with the Artifact tool**, declaring `capabilities: {db: {}}`. The page's **Send** action stores the user's answer in the artifact's database at `responses/latest`. When the user says they sent it, read that document with the artifact data tool.
-- **No Artifact tool on this host, or the user wants it local:** render again with `--standalone`, open the file in the browser, and ask the user to press **Copy** on the page and paste the result back. The page works from a local file with no network.
+- **`proceed`** → record that the stage was passed without a review, and continue:
 
-**Then say, in chat, only this:** the bottom line in one or two sentences, the link, anything under "say out loud" below, and how to send. Nothing else — the user reads the page.
+  ```
+  node ${CLAUDE_PLUGIN_ROOT}/scripts/review-page.mjs --run-dir "<RUN_DIR>" --kind <kind> [--batch <n>] --doc --not-reviewed
+  ```
 
-**What comes back:** `{kind, verdict: "approve" | "changes" | "reject", comments: [{id, label, text, stop}], excludedTests}`. Take only an explicit `approve` as approval. Silence is not approval, and neither is a comment that sounds content.
+  The stage gets a tab marked "Not reviewed". **Do not publish for this.** The tab reaches the published document the next time a page is opened for review.
+- **`review`** → open the page (below) and wait for the user's Send.
+- **`keep the design`** (the plan stop offers it when the plan differs from the agreed design) → see the plan stop.
+- **Other words** → they are comments. Treat each one as a comment on the document and revise it, as for a page answer that asks for a revision. When you cannot tell which of the answers the words mean, ask once, with the recommended answer first.
+
+Silence is not an answer. Do not proceed because time passed.
+
+### 3. Open the page
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/review-page.mjs --run-dir "<RUN_DIR>" --kind <kind> [--batch <n>] --doc
+```
+
+It prints `{out, kind, items, tab, tabs, waits, waitingTab, closed, url, answerFile}`. `out` is the review document of the worktree. This document is added as a new tab. Every earlier tab stays, read-only, with what the user sent back on it, so the document is also the history of the reviews. A page that was open for another stage is closed by this one: when `closed` is not empty, say in one line which review was closed.
+
+- **Publish `out` with the Artifact tool**, with `capabilities: {db: {}, comments: {}}`. The file path is the same each time, so each publish updates the same artifact. When `url` is not empty and this session did not publish that address itself, an earlier session did: publish to that `url`. Read that artifact first when the host asks for it. The local file is the complete document, built from every tab on disk, so publish it as it is. After the first publish, record the address:
+
+  ```
+  node ${CLAUDE_PLUGIN_ROOT}/scripts/review-page.mjs --run-dir "<RUN_DIR>" --doc-url "<the artifact address>"
+  ```
+
+- **No Artifact tool on this host, or the user wants it local:** add `--standalone`, open the file in the browser, and ask the user to press **Copy** on the page and paste the result back. The page works from a local file with no network.
+
+**Then say only this:** the link, and that the page waits for their Send. The summary is already in the session.
+
+### 4. Take the answer — the page answer comes before words in chat
+
+**The page has no approve and no reject.** The user comments on any part or on any words they select, saves a choice on each decision, and presses **Send**. Send stores the answer in the artifact's database at `responses/latest`. Where the host allows it, the same press also starts a turn in this session, with one artifact comment that starts with `Review sent from the page`. That comment carries no content. The page tells the user: the session starts in less than a minute, and if it does not, type `sent`.
+
+**While a page waits, every turn starts the same way, whatever started it** — the comment from the page, the word `sent`, or any other words from the user:
+
+1. Read `responses/latest` with the artifact data tool and save it to a file. (On a local page, save what the user pasted.)
+2. Give the file to the one gate:
+
+   ```
+   node ${CLAUDE_PLUGIN_ROOT}/scripts/review-page.mjs --run-dir "<RUN_DIR>" --answer "<file>"
+   ```
+
+3. **It accepts** → it prints `{accepted, tab, kind, batch, goAhead, comments, decisions, excludedTests, line, answerFile}`. **Say `line` first, as it is** ("I have your review: 2 comments, 1 decision."), so the user knows the session has it. Then act on the answer in `answerFile`. The page answer is the answer: when the words in chat say something different, follow the page and say in one line that you did. Then resolve the comment thread, when a comment started the turn.
+4. **It refuses (exit code 2)** → there is no new answer from the page: the stored one is for an earlier tab, or nothing waits. **Do not act on it.** When the user wrote words, act on those words by part 2. When the user wrote `sent`, or the comment from the page started the turn, say that no answer arrived and ask them to press Send again.
+
+**The answer** is `{kind, tab, goAhead, comments: [{id, label, text, stop, quote?}], decisions: [{id, label, state: "saved" | "deferred" | "open", choice, planned}], excludedTests}`.
+
+- **`goAhead: true` is the go-ahead.** The page sets it only when there is no comment, no excluded test, and no decision that changes the document or still needs an answer.
+- **Anything else asks for a revision.** Revise, then start this step again from the summary of the revised document. A comment that sounds content is not a go-ahead.
+
+Pass each comment and each decision on as one line of text:
+
+- A comment: `"<label>: <text>"`. A comment with a `quote` is about those exact words on the page, not the whole item: `"<label>, on \"<quote>\": <text>"`.
+- A decision with `state: "saved"`: `"Decision \"<label>\": chose \"<choice>\""`. Pass every saved decision, also one with `planned: true` (the choice the document is already written on), so that the answer is recorded.
+- A decision with `state: "deferred"`: `"Decision \"<label>\": deferred. Keep the present choice and keep the question open."`
+- A decision with `state: "open"`: nothing.
+
+After a revision the new tab shows what each of those lines changed, with links to the changed places, and the tab before it shows what the user sent.
 
 ### The design contract (`kind: design`)
 
-Say out loud: the surfaces that change, any `qualityDeviations` (a departure from the default performance, scale and security rules is a decision the user should see), and any growth statement worse than linear.
+The summary names the surfaces that change and each departure from the default performance, scale and security rules. It recommends a review when a departure or an open decision needs the user. Add one line in chat for a growth statement worse than linear: the summary cannot tell that from the text.
 
-- **approve, no comments** → write the plan against it:
+- **`proceed` or the go-ahead** → write the plan against it:
 
   ```
-  args: { brief, playbookDir, rosterPath, runDir, startFrom: "plan", approved: { refine: <manifest.refine> } }
+  args: { brief, playbookDir, rosterPath, runDir, startFrom: "plan", approved: { research: <manifest.research> } }
   ```
 
-  Get `manifest` from `node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_DIR>"`. That call returns `awaiting-plan-approval`; save its results and come back to this step with `kind: plan`.
-- **comments** → the Architect revises its own contract: the same call with `startFrom: "design"` and `comments: ["<label>: <text>", …]`. It stops again with `awaiting-design-approval`. Save, render, publish to the **same** artifact, ask again.
-- **reject** → stop, and ask what should change in the brief.
+  Get `manifest` from `node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_DIR>"`. That call returns `awaiting-plan-approval`; save its results and start Step 5 again with `kind: plan`.
+- **comments or decisions** → the Architect revises its own contract: the same call with `startFrom: "design"` and `comments: [<the lines above>]`. It stops again with `awaiting-design-approval`. Save the results and start Step 5 again with the revised contract.
 
 ### The plan (`kind: plan`) — the last stop before the build
 
 Do this **in the same sitting as the interview**. The user's attention is already here; sending them away and pulling them back costs another context load. After this the agents are on their own.
 
-Say out loud, every time they apply — these are the things a page is easy to skim past:
+**Does the plan agree with the design?** The summary answers this first, and the answer decides the stop:
 
-- **`claimChecks` verdict `unverifiable`** — every one. The plan is proceeding on an assumption nobody could settle from this checkout. This is the cheapest moment in the whole run to resolve one, and often the user simply knows the answer. **`refuted`** — check the final verdicts: a revision attempt (`planRevised: true`) does not prove the claim was resolved. **`verified`** — a count, not a list.
-- **`assumptions`** — the questions the plan answered with a recommended default. One line each: the question and the answer taken.
-- **`liveCheck`** — what the run needs to prove the feature on the running app, with each need's status. `prepare` means the run creates it before the build starts. `missing` means the run cannot get it: the criteria that depend on it will come back **not proven**, so the user either supplies it now or accepts that. If `liveCheck.mode` is `none`, say that the feature has no running surface to check.
-- **`contractDifferences`** — every place the plan would build something different from the contract the user approved, with its consequence. The user chooses which of the two changes.
-- **`batches`** — when the Architect proposes them, say how many, and that **approving the plan approves the split and one commit per verified batch on this branch**. The user can merge or re-cut batches with a comment.
-- **`planSize.over`** — the plan is larger than agents read reliably; recommend a narrower brief or more batches.
-- **`dataSource`**, in one line — what the verification will actually run against. Any `criteriaIssues` that reach this point are `unverifiable` ones: say which criterion can't be proven here and what would settle it.
-- **`agentFailures`** — which check got no answer. Its silence is not a pass. `plan` in that list means the strongest model gave no plan and the fallback model wrote this one.
+- **It agrees** — the summary says "The plan agrees with the design you agreed", with the changes from the user's comments when there were any. The plan page does not show the overview of the design again. The recommended answer is `proceed`, unless one of the items below needs the user.
+- **It differs** — the summary names each difference, what the design says, what the plan says, and the effect. **Always ask, and never build past a difference without an answer.** The recommended answer is `review`. The user has three answers:
+  - `review` → open the page; each difference is a decision on it.
+  - `proceed` → build as the plan says. Say in one line that the build departs from the design in those places.
+  - `keep the design` → the Architect corrects the plan to match the design: the revision call below, with one comment for each difference: `"Keep the design: <the difference>. The design says: <what the design says>."`. The corrected plan is checked against the design again. When the check finds no difference, record the stage (`--doc --not-reviewed`), say so in one line, and go to Step 6. When it still finds one, stop again with the new summary.
+- **The check did not run** — the summary says so. That is not agreement: the recommended answer is `review`.
+
+The summary also carries, when they apply: the claims nobody could settle from this checkout (`unverifiable`) and the claims still `refuted`, the success criteria this checkout cannot prove, the live check and what it is missing, the batches (**`proceed` or a go-ahead approves the split and one commit for each verified batch on this branch**), a plan larger than agents read reliably, and each check that got no answer. Each of these is a reason the summary recommends a review. Add in chat only what the summary cannot know:
+
+- **An `unverifiable` claim the user can settle from memory.** This is the cheapest moment in the whole run to resolve one. Ask it in one line.
+- **`dataSource`**, in one line — what the verification will run against.
 - **Where the planning time went** — one line from `timing` in `gate.json`: the three largest entries, in minutes.
 
 Then the answer:
 
-- **approve, no comments** → Step 6.
-- **comments** → the Architect revises its own plan: `startFrom: "plan"`, `approved: { refine: <manifest.refine> }`, `comments: ["<label>: <text>", …]`. The revised plan is fact-checked and checked against the contract again, and stops again at this gate. A user who prefers to edit `plan.json` by hand may: the build reads that file.
-- **reject** → stop, and ask what should change.
+- **`proceed` or the go-ahead** → Step 6.
+- **comments or decisions** → the Architect revises its own plan: `startFrom: "plan"`, `approved: { research: <manifest.research> }`, `comments: [<the lines above>]`. The revised plan is fact-checked and checked against the contract again, and stops again at this gate. A user who prefers to edit `plan.json` by hand may: the build reads that file.
 
 Before you hand off, ask yourself the question the rest of the run depends on: **is there anything left that a human could answer now?** If a step's guidance makes you uneasy, or a success criterion is ambiguous, or you're unsure whether something is in scope — raise it here. This is the last free moment.
 
@@ -177,14 +232,14 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_
 git rev-parse HEAD
 ```
 
-The manifest is `{refine, design, plan}`, where `plan` holds the summary, each step's title and files, and the batches. **Pass the manifest, never the whole plan.** The build agents read the full plan from `RUN_DIR/plan.json` themselves; sending a whole plan back through `args` was slow and failed whenever the call had to be sent twice. If the manifest command exits with an error, a hand edit broke one of the files: show the user its one-line message and stop.
+The manifest is `{research, design, plan}`, where `plan` holds the summary, each step's title and files, and the batches. **Pass the manifest, never the whole plan.** The build agents read the full plan from `RUN_DIR/plan.json` themselves; sending a whole plan back through `args` was slow and failed whenever the call had to be sent twice. If the manifest command exits with an error, a hand edit broke one of the files: show the user its one-line message and stop.
 
 ```
 Workflow({
   scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflows/feature-loop.js",
   args: { brief: "<the user's brief>", playbookDir: "<PLAYBOOK_DIR>", rosterPath: "<ROSTER_PATH>", runDir: "<RUN_DIR>",
           startFrom: "implement",
-          approved: { refine: <manifest.refine>, plan: <manifest.plan> },
+          approved: { research: <manifest.research>, plan: <manifest.plan> },
           userReviewers: [],            // the array in $PLAYBOOK_DIR/rosters/reviewers.user.json, or [] if absent or empty
           pluginRoot: "<PLUGIN_ROOT>",  // lets the run use the repository's own lint, format, type and complexity tools
           base: "<the commit from git rev-parse HEAD>" }
@@ -193,7 +248,7 @@ Workflow({
 
 Always pass `approved` and `userReviewers`: omitting them makes the workflow spawn an agent to re-read what you already hold.
 
-When the call completes, **save the results** (Step 4), render the change review (`--kind changes`), publish it, and report (Step 7).
+When the call completes, **save the results** (Step 4), and report (Step 7). The report starts with the summary of the change review (Step 5, `--kind changes`) and ends with its question; act on the answer by Step 5.
 
 ### When the plan has batches
 
@@ -206,14 +261,14 @@ commit: true
 
 For every batch after the first, `base` is the commit the previous batch made.
 
-1. When a batch call completes: save the results, render `--kind changes --batch <n>`, publish it, and post **one line with the link**.
-2. **Start the next batch at once** when the batch came back `passed` with a commit (`commit.sha` is set). The user reviews batch *n* while batch *n+1* is built — do not wait for them.
+1. When a batch call completes: save the results, print the summary (`--kind changes --batch <n> --summary`), and record the batch in the document with `--doc --not-reviewed`. That record does not close a page the user has open for an earlier batch.
+2. **Start the next batch at once** when the batch came back `passed` with a commit (`commit.sha` is set). **Do not wait for an answer to the summary.** The user can say `review batch <n>` at any time: open that batch's page by Step 5 part 3, and let the build continue while they read. No answer means the batch stays "Not reviewed".
 3. **Stop the train** when a batch is `needs-attention`, `blocked` or `error`, or when its commit was not made (`commit.problem` says why). The next batch would build on work that is not settled. Report per Step 7 and wait.
 4. The last batch owes the live check: it can come back `not-proven`. Earlier batches report criteria a later batch satisfies under `notYet` — that is expected, not a failure.
 
 ### When review comments arrive on a batch
 
-Read the answer. Tell the user, in one line per comment, which of these you did with it:
+Take the answer by Step 5 part 4. `goAhead: true` means there is nothing to do for that batch. Otherwise tell the user, in one line per comment, which of these you did with it:
 
 - **It changes work still to come** → pass it to every later batch call as `forward: ["<text>", …]`. The engineer treats it as outranking the plan and records it as a deviation.
 - **It changes the batch that was reviewed** → a rework call, after the batch now running has finished: the reviewed batch's `batch`, plus `revisions: ["<text>", …]`, `commit: true`, and `base` set to the current commit. It applies only the comments, verifies only what they touch, and lands as a **new** commit. Then carry on with the remaining batches.
@@ -240,7 +295,7 @@ A build returns `{outcome, batch, changes, tests, results, notYet, verifyPassed,
 
 ## Step 7 — Report
 
-Read `${CLAUDE_PLUGIN_ROOT}/references/reporting.md` and follow it. That file owns the structure, the altitude rules, and the 25-line cap. The change review page carries the detail; the chat report carries the decisions and the link.
+Read `${CLAUDE_PLUGIN_ROOT}/references/reporting.md` and follow it. That file owns the structure, the altitude rules, and the 25-line cap. The report starts with the summary of the change review and adds only what the summary does not carry. The review document carries the detail.
 
 Feature-run specifics on top of it:
 
@@ -248,6 +303,6 @@ Feature-run specifics on top of it:
 - **Needs you** draws from `conflicts`, `escalations`, `environmentIssues`, `verifyNeedsApproval`, `unresolvedBlocking`, `agentFailures`, a failed `growthChecks` entry, and an unproven live check. Each gets a recommendation and a stated default.
 - **For the record** covers changes that departed from the plan (a count; the page lists them), `polishApplied` (say plainly: regression-checked, **not** re-reviewed — that trade is deliberate), `punted` (the backlog this run generated), `deferred`, tests the engineer itself rated low value, and any escalations the agents resolved themselves. One line each.
 - **`suiteGreen` is the worktree fingerprint the full test suite last passed on.** It speaks only for the suite — `verifyPassed` covers the live criteria. Do not re-run the suite in this session (before a push, in a pre-push check, when asked "are the tests green?") without first recomputing the fingerprint and comparing: `IDX="$(mktemp -u)"; GIT_INDEX_FILE="$IDX" git add -A >/dev/null && GIT_INDEX_FILE="$IDX" git write-tree; rm -f "$IDX"` (leaves the worktree and real index untouched — stages into a throwaway index). Match → the suite result stands; say so instead of re-running. No match (new edits, a merge, a rebase) → a re-run is justified. A full suite is minutes of wall clock; re-running it on an unchanged tree was one of the largest measured time costs of this loop.
-- **Stats line:** wall clock, agents, `outputTokens`, the review page links, `RUN_DIR`, and the **interruption count** for this feature — interview and every review stop included. That last number is the metric this design optimizes, so it belongs in every report.
+- **Stats line:** wall clock, agents, `outputTokens`, the review document link (when it was published), `RUN_DIR`, and the **interruption count** for this feature — interview and every review stop included. That last number is the metric this design optimizes, so it belongs in every report.
 - Note pattern/lesson **candidates** were staged, not promoted — one clause, reviewable with `/masterdevs:playbook`.
 - **A bug found after this run is worth recording.** If the user later reports a defect in this feature, offer `/masterdevs:playbook` to record it with its type and the step that should have caught it — that record is what teaches the next run.

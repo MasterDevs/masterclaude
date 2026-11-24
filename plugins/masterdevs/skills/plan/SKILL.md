@@ -11,7 +11,7 @@ The Architect phase on its own. Produces a plan you can read, edit, or reject. N
 
 The Architect needs a clear target or it plans the wrong thing.
 
-- If the user points at a confirmed intent (from `/masterdevs:refine`) or a written spec — use it.
+- If the user points at a confirmed intent (from `/masterdevs:research`) or a written spec — use it.
 - If the ask is self-contained, proceed.
 - Otherwise, interview first: `${CLAUDE_PLUGIN_ROOT}/references/interview.md`. Keep it tight — you need
   enough to design against, not the full treatment.

@@ -29,14 +29,29 @@ const wf = new Function('args', 'agent', 'parallel', 'log', 'phase', 'budget',
   `return (async () => {\n${src}\n})()`)
 
 // ── stub agent results ──────────────────────────────────────────────────────
-const REFINE = {
+const RESEARCH = {
   requirements: 'r', openQuestions: [],
   successCriteria: [{ name: 'c1', kind: 'happy', check: 'x' }],
   verifyMethod: { approach: 'a', dataSource: 'the seeded test fixture', liveCheck: 'required', needs: [], riskySteps: [] },
   contractSurfaces: [],
 }
+// What the review page shows first: the picture, one decision for each open question, and (after a
+// revision) what each comment changed. The plan and the design contract both carry it.
+const REVIEW = {
+  title: 'Order totals', today: 'A total is worked out on each page load.', outcome: 'A total is stored once and read.',
+  howItWorks: [{ event: 'an order changes', starts: 'the totals job', result: 'the page shows the new total' }],
+  diagram: { kind: 'flow', title: 'Who writes a total', caption: 'The job writes; the page reads.',
+    nodes: [{ id: 'job', label: 'Totals job', change: 'new' }, { id: 'page', label: 'Order page' }],
+    edges: [{ from: 'page', to: 'job', label: 'reads the total of' }] },
+  decisions: [{ kind: 'contradiction', question: 'Is a total text or a number?', why: 'Clients parse it.',
+    example: 'An order of 12.50: "12.50" or 12.5.',
+    choices: [{ label: 'Text', consequence: 'Clients see "12.50"', recommended: true }, { label: 'Number', consequence: 'Clients see 12.5', recommended: false }],
+    recommendation: 'Text: it keeps the cents.', sources: [{ where: 'criterion c1', says: 'a string' }, { where: 'the brief', says: 'a number' }],
+    affects: ['step 1'] }],
+  responses: [],
+}
 const PLAN = {
-  summary: 's', lenses: ['correctness'],
+  summary: 's', lenses: ['correctness'], review: REVIEW,
   claims: [{ claim: 'only two call sites read the stamp', check: 'grep -c stamp', ifWrong: 'step 2 misses one' }],
   steps: [{ title: 't', intent: 'i', files: ['f.py'], guidance: ['g'],
     reuse: ['extend helpers.py::normalize rather than writing a second one'], acceptance: ['a'],
@@ -44,7 +59,7 @@ const PLAN = {
   batches: [],
 }
 // A feature that changes a contract: research names the surface, and the Architect states the shape.
-const REFINE_API = { ...REFINE, contractSurfaces: ['api'] }
+const RESEARCH_API = { ...RESEARCH, contractSurfaces: ['api'] }
 const DESIGN = {
   summary: 'adds one read endpoint for an order total',
   sections: [{ kind: 'api', name: 'GET /orders/{id}/total', change: 'new', before: '', after: '{ "total": "12.50" }' }],
@@ -52,8 +67,12 @@ const DESIGN = {
   quality: { performance: [], scale: ['reads the order lines in one page, because an order has few lines'], security: [] },
   growth: [{ workflow: 'read one total', driver: 'lines per order', growth: 'linear', evidence: 'one indexed read' }],
   patterns: [{ pattern: 'keyset pagination', appliesTo: 'not needed here: one order, few lines' }],
+  research: [{ where: 'orders/views.py::OrderView', finding: 'the read endpoints of an order are methods of this class' }],
+  review: REVIEW,
 }
 const contractOk = { differences: [] }
+// The Architect's answer to a refuted claim when the correction is not local: write the whole plan again.
+const REWRITE = { rewrite: true, steps: [], claims: [] }
 const contractDiff = { differences: [{ item: 'GET /orders/{id}/total', contract: 'total is a string',
   plan: 'step 2 returns a number', soWhat: 'clients that parse the agreed string would break' }] }
 // A plan large enough to divide: three steps, two batches.
@@ -61,11 +80,19 @@ const step = (title, file) => ({ title, intent: 'i', files: [file], guidance: ['
   acceptance: ['a'], tests: [] })
 const PLAN3 = { ...PLAN,
   steps: [step('add the totals table', 'schema.sql'), step('write the totals job', 'job.py'), step('show totals on the page', 'page.tsx')],
-  batches: [{ title: 'storage and job', steps: [1, 2], why: 'works without the page' },
-    { title: 'page', steps: [3], why: 'only reads what batch 1 stores' }] }
+  batches: [{ title: 'storage and job', steps: [1, 2], why: 'works without the page', works: 'totals are stored for every order' },
+    { title: 'page', steps: [3], why: 'only reads what batch 1 stores', works: 'the page shows the stored total' }] }
 const BATCH1 = { index: 1, count: 2, title: 'storage and job', steps: [1, 2] }
 const BATCH2 = { index: 2, count: 2, title: 'page', steps: [3] }
-const APPROVED = { refine: REFINE, plan: PLAN }
+const APPROVED = { research: RESEARCH, plan: PLAN }
+// A refuted claim that one step used. The Architect corrects that step and names the claim it now rests on.
+const CLAIM_QUEUE = { claim: 'the job runs on the nightly queue', check: 'grep -n queue job.py', ifWrong: 'step 2 runs on the wrong queue' }
+const PLAN3C = { ...PLAN3, claims: [PLAN.claims[0], CLAIM_QUEUE] }
+const FIXED_STEP = step('update all five readers of the stamp', 'job.py')
+const NEW_CLAIM = { claim: 'five call sites read the stamp', check: 'grep -c stamp', ifWrong: 'step 2 misses one' }
+const correction = (extra = {}) => ({ rewrite: false, steps: [{ number: 2, step: FIXED_STEP }], claims: [NEW_CLAIM], ...extra })
+const claimsMixed = { results: [{ claim: PLAN.claims[0].claim, verdict: 'refuted', evidence: 'there are five' }, { claim: CLAIM_QUEUE.claim, verdict: 'verified', evidence: 'job.py:4' }] }
+const claimsNewOk = { results: [{ claim: NEW_CLAIM.claim, verdict: 'verified', evidence: '5 matches' }] }
 // What the skill passes on the second call: the plan's summary and each step's title and files.
 const MANIFEST = { summary: 's', steps: [{ title: 't', files: ['f.py'] }] }
 const ASSUMED = { question: 'Which of the two rounding helpers is canonical?', recommended: 'the older one',
@@ -408,28 +435,28 @@ const scenarios = [
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run',
       intent: { outcome: 'O', user: 'U', whyNow: 'W', success: 'S', constraint: 'C', outOfScope: 'NOPE',
         verifyOn: 'account 4821 in the staging database' } },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN : l.startsWith('verify-plan') ? claimsOk : null),
-    capturePrompt: 'refine',
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN : l.startsWith('verify-plan') ? claimsOk : null),
+    capturePrompt: 'research',
     expect: ({ result, prompt, schemas, prompts }) => [
       [result.outcome === 'awaiting-plan-approval', `got ${result.outcome}`],
-      [/Out of scope: NOPE/.test(prompt), 'the confirmed intent must reach Refine'],
-      [/SETTLED/.test(prompt), 'Refine must be told not to reopen scope'],
+      [/Out of scope: NOPE/.test(prompt), 'the confirmed intent must reach Research'],
+      [/SETTLED/.test(prompt), 'Research must be told not to reopen scope'],
       [/something in the CODE that the interview could not have anticipated/.test(prompt),
         'open questions must be narrowed to code surprises'],
-      [/do not reopen them/.test(prompt), 'Refine must not turn settled scope back into questions'],
+      [/do not reopen them/.test(prompt), 'Research must not turn settled scope back into questions'],
       [/account 4821 in the staging database/.test(prompt),
-        "the user's answer to 'verify on what data' must reach Refine, or it cannot honor it"],
-      // Arriving is not enough — it rides along in the intent block regardless. Refine has to be told
+        "the user's answer to 'verify on what data' must reach Research, or it cannot honor it"],
+      // Arriving is not enough — it rides along in the intent block regardless. Research has to be told
       // it is binding, or it will quietly verify against whatever is convenient and report success.
       [/Honor that/.test(prompt) && /silently substituting/.test(prompt),
-        'Refine must be told the named data source is binding, not a suggestion'],
+        'Research must be told the named data source is binding, not a suggestion'],
       [result.dataSource === 'the seeded test fixture', 'the gate must show what verification runs against'],
       // The claims contract, asserted here because this is where the plan schema is actually declared.
       [(schemas['plan']?.required || []).includes('claims'), 'the plan must be required to state its claims'],
       [['claim', 'check', 'ifWrong'].every((k) =>
         (schemas['plan']?.properties?.claims?.items?.required || []).includes(k)),
         'a claim needs the statement, the check that settles it, and what breaks if it is false'],
-      [(schemas['refine']?.properties?.verifyMethod?.required || []).includes('dataSource'),
+      [(schemas['research']?.properties?.verifyMethod?.required || []).includes('dataSource'),
         'verifyMethod must name where the proof comes from'],
       // Reuse is REQUIRED, not optional: an optional field simply goes unanswered, and the Architect is
       // the only agent that reads the codebase with the whole design in view.
@@ -442,8 +469,8 @@ const scenarios = [
   {
     name: 'first call WITHOUT intent — falls back to deriving requirements',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN : l.startsWith('verify-plan') ? claimsOk : null),
-    capturePrompt: 'refine',
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN : l.startsWith('verify-plan') ? claimsOk : null),
+    capturePrompt: 'research',
     expect: ({ result, prompt }) => [
       [result.outcome === 'awaiting-plan-approval', `got ${result.outcome}`],
       [/Resolve the brief into a clear, terse/.test(prompt), 'must still derive requirements when no interview ran'],
@@ -457,7 +484,7 @@ const scenarios = [
     // the user is standing and the fix is a sentence.
     name: 'contradictory criteria — stops before anyone builds',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN
       : l === 'check-criteria' ? critIssue('contradiction') : l.startsWith('verify-plan') ? claimsOk : null),
     expect: ({ result, calls }) => [
       [result.outcome === 'needs-clarification',
@@ -470,7 +497,7 @@ const scenarios = [
   {
     name: 'unreachable numeric target — same stop, different kind',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN
       : l === 'check-criteria' ? critIssue('unreachable-target') : l.startsWith('verify-plan') ? claimsOk : null),
     expect: ({ result }) => [
       [result.outcome === 'needs-clarification', `got ${result.outcome}`],
@@ -484,7 +511,7 @@ const scenarios = [
     // data would halt at the gate. It is a caveat the user reads before approving.
     name: 'unverifiable criterion — a caveat at the gate, not a stop',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN
       : l === 'check-criteria' ? critIssue('unverifiable') : l.startsWith('verify-plan') ? claimsOk : null),
     expect: ({ result }) => [
       [result.outcome === 'awaiting-plan-approval',
@@ -519,7 +546,7 @@ const scenarios = [
   {
     name: 'plan claims all check out — no revision, verdicts reach the gate',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN : l.startsWith('verify-plan') ? claimsOk : null),
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN : l.startsWith('verify-plan') ? claimsOk : null),
     expect: ({ result, calls }) => [
       [calls.includes('verify-plan:1'), 'the plan must be fact-checked before the human sees it'],
       [!calls.includes('plan:revised'), 'nothing was refuted — the plan must not be rewritten'],
@@ -534,7 +561,7 @@ const scenarios = [
     // refuted claim cannot spin the plan phase — it goes to the user as a caveat instead.
     name: 'plan claim refuted — revised once, then capped even if still refuted',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' || l === 'plan:revised' ? PLAN
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' || l === 'plan:revised' ? PLAN
       : l.startsWith('verify-plan') ? claimsBad : null),
     expect: ({ result, calls }) => [
       [calls.filter((c) => c === 'plan:revised').length === 1,
@@ -544,6 +571,72 @@ const scenarios = [
       [result.planRevised === true, 'the gate must say the plan was corrected'],
       [result.outcome === 'awaiting-plan-approval',
         `a refuted claim is fixed and reported, never a dead end — got ${result.outcome}`],
+    ],
+  },
+  {
+    // The first real plan step measured spent 3.1 of its 13.1 minutes writing the whole plan again because
+    // one count was three and not four. A local correction writes the one step, and checks the one claim.
+    name: 'a refuted claim that one step used corrects that step only, and only its new claim is checked again',
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { research: RESEARCH_API } },
+    responder: (l) => (l === 'plan' ? PLAN3C : l === 'plan:corrected' ? correction() : l === 'check-criteria' ? critOk
+      : l === 'check-contract' ? contractOk : l === 'verify-plan:1' ? claimsMixed : l === 'verify-plan:2' ? claimsNewOk : null),
+    expect: ({ result, calls, prompts, schemas }) => [
+      [calls.filter((c) => c === 'plan:corrected').length === 1 && !calls.includes('plan:revised'), `the whole plan must not be written again — ran ${calls.join(', ')}`],
+      [/there are five/.test(prompts['plan:corrected']) && /Return ONLY what changes/.test(prompts['plan:corrected']), 'the Architect is told what is true and asked only for what changes'],
+      [!/"review"/.test(prompts['plan:corrected'].split('Previous plan:')[1].split('Return ONLY')[0]), 'the review part is not sent back to be read again'],
+      [/\/run\/design\.json/.test(prompts['plan:corrected']), 'a correction is held to the same contract'],
+      [schemas['plan:corrected'].required.includes('rewrite') && schemas['plan:corrected'].properties.steps.items.required.includes('number')
+        && schemas['plan:corrected'].properties.steps.items.properties.step.required.includes('reuse'), 'a corrected step is a complete step, at a number, and the Architect must say whether the correction is local'],
+      [/five call sites read the stamp/.test(prompts['verify-plan:2']) && !/nightly queue/.test(prompts['verify-plan:2']), 'only the new claim is checked again'],
+      [/update all five readers of the stamp/.test(prompts['check-contract']) && /add the totals table/.test(prompts['check-contract'])
+        && /show totals on the page/.test(prompts['check-contract']) && !/write the totals job/.test(prompts['check-contract']), 'step 2 is replaced; steps 1 and 3 stay'],
+      [result.claimChecks.length === 2 && result.claimChecks.every((r) => r.verdict === 'verified') && result.claimChecks.some((r) => /nightly queue/.test(r.claim)),
+        `the gate shows the verdict that was kept and the new one, and no refuted claim that is gone — got ${JSON.stringify(result.claimChecks)}`],
+      [result.planRevised === true && result.stepCount === 3 && result.batches.length === 2, 'the gate says the plan was corrected; its steps and batches are the same in number'],
+    ],
+  },
+  ...[
+    ['says it is not local', correction({ rewrite: true })],
+    ['names a step the plan does not have', correction({ steps: [{ number: 4, step: FIXED_STEP }] })],
+    ['numbers a step from zero', correction({ steps: [{ number: 0, step: FIXED_STEP }] })],
+    ['gives one step twice', correction({ steps: [{ number: 2, step: FIXED_STEP }, { number: 2, step: FIXED_STEP }] })],
+    ['changes no step', correction({ steps: [] })],
+  ].map(([what, fix]) => ({
+    name: `a correction that ${what} is not used: the whole plan is written again`,
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' || l === 'plan:revised' ? PLAN3C : l === 'plan:corrected' ? fix
+      : l === 'check-criteria' ? critOk : l === 'verify-plan:1' ? claimsMixed : claimsOk),
+    expect: ({ result, calls, prompts }) => [
+      [calls.includes('plan:corrected') && calls.filter((c) => c === 'plan:revised').length === 1, `ran ${calls.join(', ')}`],
+      [/nightly queue/.test(prompts['verify-plan:2']), 'every claim of a plan that was written again is checked again'],
+      [result.claimChecks.length === 1 && result.stepCount === 3, 'the gate shows the plan that was written again, and its verdicts only'],
+    ],
+  })),
+  {
+    name: 'the design contract says what was read to decide it',
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
+    responder: (l) => (l === 'research' ? RESEARCH_API : l === 'design' ? DESIGN : null),
+    expect: ({ schemas, prompts }) => [
+      [schemas.design.required.includes('research') && ['where', 'finding'].every((k) => schemas.design.properties.research.items.required.includes(k)), 'a contract with no research notes is refused'],
+      [/Fill `research` as that section defines it/.test(prompts.design), 'the contract prompt asks for the notes'],
+      [/\*\*Research notes\.\*\*/.test(ARCHITECT_MD) && /start from its `research`/.test(ARCHITECT_MD), 'architect.md: what the notes hold, and that the plan starts from them'],
+    ],
+  },
+  {
+    // The plan agent used to find again about half of the files the design agent had read, and to write a
+    // second overview that made the plan page look like the design page.
+    name: 'a plan that follows an agreed design starts from its research notes and does not write the overview again',
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { research: RESEARCH_API } },
+    responder: (l) => (l === 'plan:corrected' ? REWRITE : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk
+      : l === 'check-contract' ? contractOk : claimsBad),
+    expect: ({ prompts }) => [
+      ...['plan', 'plan:corrected', 'plan:revised'].map((l) =>
+        [/Its `research` lists what was already read to decide the contract/.test(prompts[l]) && /read or search again only for what it does not cover/.test(prompts[l]), `${l}: starts from the research notes`]),
+      ...['plan', 'plan:revised'].map((l) =>
+        [/ALREADY agreed the design contract/.test(prompts[l]) && /Leave `today` and `howItWorks` empty/.test(prompts[l])
+          && /never ask again what the contract settled/.test(prompts[l]) && !/what happens today and after, a diagram of the whole change/.test(prompts[l]), `${l}: the review part holds only what the plan adds`]),
+      [/A plan that follows an agreed contract does not say it again/.test(ARCHITECT_MD), 'architect.md: the standard for that review part'],
+      [/you are asked for a correction, not a new plan/.test(ARCHITECT_MD), 'architect.md: what a refuted claim asks for'],
     ],
   },
   {
@@ -632,7 +725,7 @@ const scenarios = [
     // The Playbook note rides the PLAN prompt (and the Refactor prompt), so the plan phase is where
     // this contract is observable — hence the first-call args rather than the loop's.
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN : l.startsWith('verify-plan') ? claimsOk : null),
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN : l.startsWith('verify-plan') ? claimsOk : null),
     capturePrompt: 'plan',
     expect: ({ prompt }) => [
       [/\/gold\//.test(prompt), 'the prompt must name where the gold lane lives'],
@@ -681,7 +774,7 @@ const scenarios = [
     name: 'standalone — no inlined args, falls back to loader agents',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'implement' },
     responder: (l) =>
-      l === 'load-approved' ? { refine: REFINE, plan: MANIFEST } :
+      l === 'load-approved' ? { research: RESEARCH, plan: MANIFEST } :
       l === 'roster' ? { reviewers: [] } :
       l.startsWith('implement') || l === 'polish' ? impl :
       l.startsWith('refactor') ? refac :
@@ -703,11 +796,11 @@ const scenarios = [
     // trailing JSON block. Planning time follows the amount written, so it is now written once.
     name: 'the plan is written once — no agent is asked for a second copy',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan:corrected' ? REWRITE : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk
       : l.startsWith('verify-plan') ? claimsBad : null),
     expect: ({ result, prompts, calls }) => [
       [calls.includes('plan:revised'), 'this scenario must reach the revision prompt too'],
-      ...['refine', 'plan', 'plan:revised'].map((l) =>
+      ...['research', 'plan', 'plan:revised'].map((l) =>
         [!/Also write|Rewrite \/run|human-readable|plan\.md|requirements\.md/.test(prompts[l] || 'Also write'), `${l} must not be asked to write its result to a file as well`]),
       [result.planPath === '/run/plan.json' && result.requirementsPath === '/run/requirements.json',
         `the artifacts are the JSON results, got ${result.planPath} / ${result.requirementsPath}`],
@@ -717,7 +810,7 @@ const scenarios = [
   {
     name: 'persist fallback — one agent writes both artifacts when the host cannot read the run records',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run', persist: true },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN : l === 'check-criteria' ? critOk
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN : l === 'check-criteria' ? critOk
       : l.startsWith('verify-plan') ? claimsOk : l === 'persist-artifacts' ? { written: ['/run/requirements.json', '/run/plan.json'] } : null),
     expect: ({ result, prompts, calls }) => [
       [result.outcome === 'awaiting-plan-approval', `got ${result.outcome}`],
@@ -731,7 +824,7 @@ const scenarios = [
     // The skill passes a manifest: step titles and files. The build agents read the plan from its file,
     // so the main session never writes a 30-75K plan back out as arguments.
     name: 'a manifest sends every build agent to the one plan file',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: MANIFEST } },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: MANIFEST } },
     responder: (l) =>
       l.startsWith('implement') || l === 'polish' ? impl :
       l.startsWith('refactor') ? refac :
@@ -763,7 +856,7 @@ const scenarios = [
   },
   {
     name: 'a manifest with no run folder is refused before any agent runs',
-    args: { brief: 'b', playbookDir: '/pb', startFrom: 'implement', approved: { refine: REFINE, plan: MANIFEST }, userReviewers: [] },
+    args: { brief: 'b', playbookDir: '/pb', startFrom: 'implement', approved: { research: RESEARCH, plan: MANIFEST }, userReviewers: [] },
     responder: () => impl,
     throws: /runDir must name the folder that holds plan\.json/,
     expect: () => [],
@@ -771,7 +864,7 @@ const scenarios = [
   {
     name: 'an oversized plan is reported at the gate, and the Architect is given the budget',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE
+    responder: (l) => (l === 'research' ? RESEARCH
       : l === 'plan' ? { ...PLAN, steps: [{ ...PLAN.steps[0], guidance: ['x'.repeat(60000)] }] }
       : l === 'check-criteria' ? critOk : l.startsWith('verify-plan') ? claimsOk : null),
     expect: ({ result, prompts }) => [
@@ -782,9 +875,23 @@ const scenarios = [
     ],
   },
   {
+    // The review part is for the user. The build never reads it, so it must not make a plan "too large".
+    name: 'the review part does not count toward the plan size, and the contract check does not read it',
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { research: RESEARCH_API, design: DESIGN } },
+    responder: (l) => (l === 'plan' ? { ...PLAN, review: { ...REVIEW, today: 'y'.repeat(60000) } }
+      : l === 'check-criteria' ? critOk : l.startsWith('verify-plan') ? claimsOk : l === 'check-contract' ? contractOk : null),
+    expect: ({ result, prompts }) => [
+      [result.planSize && result.planSize.over === false && result.planSize.chars < 2000,
+        `only what the build reads is counted, got ${JSON.stringify(result.planSize)}`],
+      [/does not count toward this size/.test(prompts['plan']), 'the Architect is told that the review part is not counted'],
+      [prompts['check-contract'] && !/yyyyyyyy/.test(prompts['check-contract']) && /"steps"/.test(prompts['check-contract']),
+        'the contract check reads the steps, not the review part'],
+    ],
+  },
+  {
     name: 'a plan inside the budget is not flagged',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN : l === 'check-criteria' ? critOk
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN : l === 'check-criteria' ? critOk
       : l.startsWith('verify-plan') ? claimsOk : null),
     expect: ({ result }) => [[result.planSize.over === false, 'a small plan must not be flagged']],
   },
@@ -793,7 +900,7 @@ const scenarios = [
     // and only a question whose answers lead to different plans may interrupt the user.
     name: 'a question with a default becomes an assumption at the gate, not a stop',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? { ...REFINE, openQuestions: [ASSUMED] } : l === 'plan' ? PLAN
+    responder: (l) => (l === 'research' ? { ...RESEARCH, openQuestions: [ASSUMED] } : l === 'plan' ? PLAN
       : l === 'check-criteria' ? critOk : l.startsWith('verify-plan') ? claimsOk : null),
     expect: ({ result, prompts }) => [
       [result.outcome === 'awaiting-plan-approval', `an answerable question must not stop the run, got ${result.outcome}`],
@@ -806,7 +913,7 @@ const scenarios = [
   {
     name: 'a question that changes the plan stops the run, with its recommended answer',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? { ...REFINE, openQuestions: [ASSUMED, { ...ASSUMED, question: 'Sync or async?', blocksPlan: true }] } : PLAN),
+    responder: (l) => (l === 'research' ? { ...RESEARCH, openQuestions: [ASSUMED, { ...ASSUMED, question: 'Sync or async?', blocksPlan: true }] } : PLAN),
     expect: ({ result, calls }) => [
       [result.outcome === 'needs-clarification', `got ${result.outcome}`],
       [(result.openQuestions || []).length === 1 && result.openQuestions[0].question === 'Sync or async?',
@@ -819,14 +926,14 @@ const scenarios = [
   {
     name: 'schema contract — every open question carries a recommended answer',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? PLAN : l === 'check-criteria' ? critOk
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN : l === 'check-criteria' ? critOk
       : l.startsWith('verify-plan') ? claimsOk : null),
     expect: ({ schemas }) => [
       [['question', 'recommended', 'why', 'blocksPlan'].every((k) =>
-        (schemas['refine']?.properties?.openQuestions?.items?.required || []).includes(k)),
+        (schemas['research']?.properties?.openQuestions?.items?.required || []).includes(k)),
         'an open question needs the question, a recommended answer, why, and whether it changes the plan'],
-      [['liveCheck', 'needs'].every((k) => (schemas['refine']?.properties?.verifyMethod?.required || []).includes(k)),
-        'Refine must say whether a live check is required and what it needs'],
+      [['liveCheck', 'needs'].every((k) => (schemas['research']?.properties?.verifyMethod?.required || []).includes(k)),
+        'Research must say whether a live check is required and what it needs'],
     ],
   },
   {
@@ -894,7 +1001,7 @@ const scenarios = [
   },
   {
     name: 'a feature with no live surface passes on its tests — the user approved that at the gate',
-    args: { ...LOOP_ARGS, approved: { refine: { ...REFINE, verifyMethod: { ...REFINE.verifyMethod, liveCheck: 'none' } }, plan: PLAN } },
+    args: { ...LOOP_ARGS, approved: { research: { ...RESEARCH, verifyMethod: { ...RESEARCH.verifyMethod, liveCheck: 'none' } }, plan: PLAN } },
     responder: (l) =>
       l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac :
       l.startsWith('verify') ? { ...vpass, ranLive: false } :
@@ -903,7 +1010,7 @@ const scenarios = [
   },
   {
     name: 'requirements written before the live-check field existed count as needing one',
-    args: { ...LOOP_ARGS, approved: { refine: { ...REFINE, verifyMethod: { approach: 'a', dataSource: 'd', riskySteps: [] } }, plan: PLAN } },
+    args: { ...LOOP_ARGS, approved: { research: { ...RESEARCH, verifyMethod: { approach: 'a', dataSource: 'd', riskySteps: [] } }, plan: PLAN } },
     responder: (l) =>
       l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac :
       l.startsWith('verify') ? { ...vpass, ranLive: false } :
@@ -926,7 +1033,7 @@ const scenarios = [
     // The needs were approved at the gate. Arranging them first means a missing piece is known before
     // the build is spent, and Verify is told what is and is not there.
     name: 'the live check is prepared before the build, and Verify is told what is missing',
-    args: { ...LOOP_ARGS, approved: { refine: { ...REFINE, verifyMethod: { ...REFINE.verifyMethod, needs: NEEDS } }, plan: PLAN } },
+    args: { ...LOOP_ARGS, approved: { research: { ...RESEARCH, verifyMethod: { ...RESEARCH.verifyMethod, needs: NEEDS } }, plan: PLAN } },
     responder: (l) =>
       l === 'prepare-live-check' ? { prepared: [{ what: 'three sample orders', how: 'ids 9001-9003 in the local database' }],
         failed: [{ what: 'a billing sandbox key', why: 'no key in this environment' }] } :
@@ -960,7 +1067,7 @@ const scenarios = [
   },
   {
     name: 'preparation that gets no answer does not stop the build, and is not a pass',
-    args: { ...LOOP_ARGS, approved: { refine: { ...REFINE, verifyMethod: { ...REFINE.verifyMethod, needs: NEEDS } }, plan: PLAN } },
+    args: { ...LOOP_ARGS, approved: { research: { ...RESEARCH, verifyMethod: { ...RESEARCH.verifyMethod, needs: NEEDS } }, plan: PLAN } },
     responder: (l) =>
       l === 'prepare-live-check' ? null :
       l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac : l.startsWith('verify') ? vpass
@@ -974,14 +1081,14 @@ const scenarios = [
   {
     name: 'the gate shows what the live check needs',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? { ...REFINE, verifyMethod: { ...REFINE.verifyMethod, needs: NEEDS } } : l === 'plan' ? PLAN
+    responder: (l) => (l === 'research' ? { ...RESEARCH, verifyMethod: { ...RESEARCH.verifyMethod, needs: NEEDS } } : l === 'plan' ? PLAN
       : l === 'check-criteria' ? critOk : l.startsWith('verify-plan') ? claimsOk : null),
-    capturePrompt: 'refine',
+    capturePrompt: 'research',
     expect: ({ result, prompt }) => [
       [result.liveCheck && result.liveCheck.mode === 'required' && result.liveCheck.needs.length === 4,
         'the user approves the list of needs at the plan gate'],
       [/a need you leave\s+out is one nobody arranges/.test(prompt.replace(/\s+/g, ' ')) && /"missing"/.test(prompt),
-        'Refine must be asked for the needs and their checked status'],
+        'Research must be asked for the needs and their checked status'],
     ],
   },
   {
@@ -1083,7 +1190,7 @@ const scenarios = [
   {
     name: 'Plan gets no answer on the strongest model — asked once more on opus, run carries on',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'plan' ? null : l === 'plan (retry 1)' ? PLAN
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? null : l === 'plan (retry 1)' ? PLAN
       : l === 'check-criteria' ? critOk : l.startsWith('verify-plan') ? claimsOk : null),
     expect: ({ result, calls, models }) => [
       [result.outcome === 'awaiting-plan-approval', `the fallback plan should reach the gate, got ${result.outcome}`],
@@ -1095,7 +1202,7 @@ const scenarios = [
   {
     name: 'Plan gets no answer on either model — stops with a plain outcome, not a crash',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l === 'check-criteria' ? critOk : null),
+    responder: (l) => (l === 'research' ? RESEARCH : l === 'check-criteria' ? critOk : null),
     expect: ({ result, calls }) => [
       [result.outcome === 'error' && result.reason === 'no-answer', `got ${result.outcome}/${result.reason}`],
       [result.failedAgent === 'plan', `the stop must name the agent, got ${result.failedAgent}`],
@@ -1105,12 +1212,12 @@ const scenarios = [
     ],
   },
   {
-    name: 'Refine gets no answer — stops before planning',
+    name: 'Research gets no answer — stops before planning',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
     responder: () => null,
     expect: ({ result, calls }) => [
-      [result.outcome === 'error' && result.failedAgent === 'refine', `got ${result.outcome}/${result.failedAgent}`],
-      [calls.length === 1, `nothing may run after the failed Refine, ran ${calls.join(', ')}`],
+      [result.outcome === 'error' && result.failedAgent === 'research', `got ${result.outcome}/${result.failedAgent}`],
+      [calls.length === 1, `nothing may run after the failed Research, ran ${calls.join(', ')}`],
     ],
   },
   {
@@ -1142,13 +1249,13 @@ const scenarios = [
   {
     name: 'a feature that changes a contract stops for design approval before any plan is written',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? { ...REFINE_API, openQuestions: [ASSUMED], verifyMethod: { ...REFINE.verifyMethod, needs: NEEDS } }
+    responder: (l) => (l === 'research' ? { ...RESEARCH_API, openQuestions: [ASSUMED], verifyMethod: { ...RESEARCH.verifyMethod, needs: NEEDS } }
       : l === 'design' ? DESIGN : null),
     expect: ({ result, calls, models, agentTypes, prompts, schemas }) => [
       [result.outcome === 'awaiting-design-approval', `got ${result.outcome}`],
       [['failureModes', 'quality', 'growth', 'patterns'].every((k) => schemas.design.required.includes(k)), 'failure cases, quality, growth and patterns are required answers'],
       [['before', 'after'].every((k) => schemas.design.properties.sections.items.required.includes(k)), 'every surface states its shape before and after'],
-      [calls.join(',') === 'refine,design', `only research and the contract may run, ran ${calls.join(', ')}`],
+      [calls.join(',') === 'research,design', `only research and the contract may run, ran ${calls.join(', ')}`],
       [models.design === 'fable' && agentTypes.design === 'masterdevs:architect', 'the Architect writes the contract on the planning model'],
       [result.designPath === '/run/design.json' && result.sectionCount === 1, 'the stop must say where the contract is and how big'],
       [result.qualityDeviations === 1, `deviations from the defaults are counted, got ${result.qualityDeviations}`],
@@ -1164,25 +1271,32 @@ const scenarios = [
       [/when two requests arrive at once/.test(ARCHITECT_MD), 'architect.md must require failure and concurrency cases'],
       [/every state it can be in/.test(ARCHITECT_MD) && /the endpoints it calls in `uses`/.test(ARCHITECT_MD), 'architect.md must require component states and the endpoints a hook uses'],
       [/Read the Playbook's `data` catalog and the performance lessons lane/.test(ARCHITECT_MD), 'architect.md must load the baseline patterns'],
+      // A workflow's structure is a contract of its own: research can name it, the contract can hold it,
+      // and the Architect must say what happens to executions that are already running.
+      [schemas.research.properties.contractSurfaces.items.enum.includes('workflow'), 'research must be able to name a changed workflow'],
+      [/workflow \(the structure of a workflow/.test(prompts.research.replace(/\s+/g, ' ')), 'research must be told what a workflow surface is'],
+      [schemas.design.properties.sections.items.properties.kind.enum.includes('workflow'), 'the contract must have a workflow section'],
+      [schemas.design.properties.sections.items.properties.inFlight?.type === 'string', 'a workflow section must be able to say what happens to running executions'],
+      [/In `inFlight`, say what happens to executions that are \*\*already running\*\*/.test(ARCHITECT_MD), 'architect.md must require the running-executions answer'],
     ],
   },
   {
     name: 'a feature that changes no contract gets no design step and no contract check',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : claimsOk),
+    responder: (l) => (l === 'research' ? RESEARCH : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : claimsOk),
     expect: ({ result, calls, prompts, schemas }) => [
       [result.outcome === 'awaiting-plan-approval', `got ${result.outcome}`],
       [!calls.includes('design') && !calls.includes('check-contract'), `ran ${calls.join(', ')}`],
       [result.designPath === null && result.contractDifferences.length === 0, 'the gate must say there is no contract'],
       [!/DESIGN CONTRACT/.test(prompts.plan), 'the Architect must not be sent to a contract that does not exist'],
-      [/contractSurfaces/.test(prompts.refine), 'research must be asked which contracts the feature changes'],
-      [schemas.refine.required.includes('contractSurfaces'), 'and it must be a required answer'],
+      [/contractSurfaces/.test(prompts.research), 'research must be asked which contracts the feature changes'],
+      [schemas.research.required.includes('contractSurfaces'), 'and it must be a required answer'],
     ],
   },
   {
     name: 'without a run folder the contract has nowhere to live, so the step is skipped',
     args: { brief: 'b', playbookDir: '/pb' },
-    responder: (l) => (l === 'refine' ? REFINE_API : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : claimsOk),
+    responder: (l) => (l === 'research' ? RESEARCH_API : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : claimsOk),
     expect: ({ result, calls }) => [
       [result.outcome === 'awaiting-plan-approval', `got ${result.outcome}`],
       [!calls.includes('design') && !calls.includes('check-contract'), `ran ${calls.join(', ')}`],
@@ -1191,16 +1305,16 @@ const scenarios = [
   {
     name: 'the design contract gets no answer — stops and names it',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE_API : null),
+    responder: (l) => (l === 'research' ? RESEARCH_API : null),
     expect: ({ result, calls }) => [
       [result.outcome === 'error' && result.failedAgent === 'design', `got ${result.outcome}/${result.failedAgent}`],
-      [calls.join(',') === 'refine,design,design (retry 1)', `one retry on the fallback model, ran ${calls.join(', ')}`],
+      [calls.join(',') === 'research,design,design (retry 1)', `one retry on the fallback model, ran ${calls.join(', ')}`],
     ],
   },
   {
     name: 'the persist fallback also writes the design contract',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run', persist: true },
-    responder: (l) => (l === 'refine' ? REFINE_API : l === 'design' ? DESIGN : { written: ['/run/requirements.json', '/run/design.json'] }),
+    responder: (l) => (l === 'research' ? RESEARCH_API : l === 'design' ? DESIGN : { written: ['/run/requirements.json', '/run/design.json'] }),
     expect: ({ calls, prompts }) => [
       [calls.includes('persist-artifacts'), `ran ${calls.join(', ')}`],
       [/\/run\/design\.json/.test(prompts['persist-artifacts']) && /GET \/orders/.test(prompts['persist-artifacts']), 'the contract itself must be in the write order'],
@@ -1208,11 +1322,11 @@ const scenarios = [
   },
   {
     name: 'after design approval the plan is written against the contract, with no second research pass',
-    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { refine: { ...REFINE_API, openQuestions: [ASSUMED] } } },
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { research: { ...RESEARCH_API, openQuestions: [ASSUMED] } } },
     responder: (l) => (l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : l === 'check-contract' ? contractOk : claimsOk),
     expect: ({ result, calls, prompts }) => [
       [result.outcome === 'awaiting-plan-approval', `got ${result.outcome}`],
-      [!calls.includes('refine') && !calls.includes('design') && !calls.includes('load-requirements'), `ran ${calls.join(', ')}`],
+      [!calls.includes('research') && !calls.includes('design') && !calls.includes('load-requirements'), `ran ${calls.join(', ')}`],
       [/\/run\/design\.json/.test(prompts.plan) && /must build exactly those shapes/.test(prompts.plan), 'the Architect must plan against the approved contract'],
       [calls.indexOf('check-contract') > calls.indexOf('verify-plan:1'), 'the contract check runs on the final, fact-checked plan'],
       [result.designPath === '/run/design.json', 'the gate must point at the contract'],
@@ -1220,9 +1334,18 @@ const scenarios = [
     ],
   },
   {
+    name: 'a session that loaded the skill before the rename sends the requirements under the old name; they are used, not read again',
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { refine: RESEARCH_API } },
+    responder: (l) => (l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : l === 'check-contract' ? contractOk : claimsOk),
+    expect: ({ result, calls }) => [
+      [result.outcome === 'awaiting-plan-approval', `got ${result.outcome}`],
+      [!calls.includes('load-requirements') && !calls.includes('research'), `ran ${calls.join(', ')}`],
+    ],
+  },
+  {
     name: 'resuming at the plan with no requirements in hand reads them from the run folder',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan' },
-    responder: (l) => (l === 'load-requirements' ? { refine: REFINE_API } : l.startsWith('plan') ? PLAN
+    responder: (l) => (l === 'load-requirements' ? { research: RESEARCH_API } : l.startsWith('plan') ? PLAN
       : l === 'check-criteria' ? critOk : l === 'check-contract' ? contractOk : claimsOk),
     expect: ({ result, calls, prompts }) => [
       [calls[0] === 'load-requirements' && /\/run\/requirements\.json/.test(prompts['load-requirements']), `ran ${calls.join(', ')}`],
@@ -1240,7 +1363,7 @@ const scenarios = [
   },
   {
     name: 'where the plan departs from the approved contract, the gate says so',
-    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { refine: REFINE_API } },
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { research: RESEARCH_API } },
     responder: (l) => (l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : l === 'check-contract' ? contractDiff : claimsOk),
     expect: ({ result, prompts, schemas }) => [
       [result.outcome === 'awaiting-plan-approval', 'a difference is the user’s call, not a stop'],
@@ -1252,7 +1375,7 @@ const scenarios = [
   },
   {
     name: 'a contract check that never answered is named, and is not a clean check',
-    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { refine: REFINE_API } },
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { research: RESEARCH_API } },
     responder: (l) => (l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : l === 'check-contract' ? null : claimsOk),
     expect: ({ result }) => [
       [result.outcome === 'awaiting-plan-approval', `got ${result.outcome}`],
@@ -1261,10 +1384,10 @@ const scenarios = [
   },
   {
     name: 'a revised plan is still held to the contract',
-    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { refine: REFINE_API } },
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { research: RESEARCH_API } },
     responder: (() => {
       let n = 0
-      return (l) => (l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : l === 'check-contract' ? contractOk
+      return (l) => (l === 'plan:corrected' ? REWRITE : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : l === 'check-contract' ? contractOk
         : (++n === 1 ? claimsBad : claimsOk))
     })(),
     expect: ({ calls, prompts }) => [
@@ -1276,7 +1399,7 @@ const scenarios = [
   {
     name: 'the plan carries a test plan and a batch proposal, and the gate shows the split',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l.startsWith('plan') ? PLAN3 : l === 'check-criteria' ? critOk : claimsOk),
+    responder: (l) => (l === 'research' ? RESEARCH : l.startsWith('plan') ? PLAN3 : l === 'check-criteria' ? critOk : claimsOk),
     expect: ({ result, prompts, schemas }) => [
       [result.batches.length === 2 && result.batches[0].steps.join() === '1,2', 'the proposed split must reach the gate'],
       [/`summary`/.test(prompts.plan) && /`tests`/.test(prompts.plan) && /`batches`/.test(prompts.plan), 'the prompt must ask for all three parts'],
@@ -1284,15 +1407,50 @@ const scenarios = [
       [/can be verified without the batches after it/.test(ARCHITECT_MD) && /a small plan cut into batches/.test(ARCHITECT_MD), 'architect.md: when to split and when not to'],
       [/each with what it `protects`/.test(ARCHITECT_MD), 'architect.md: each planned test states what it protects'],
       [/The repository's conventions are not yours to change/.test(ARCHITECT_MD), 'architect.md: plan inside the repository’s own conventions'],
-      [/apply \*\*every\*\* comment/.test(ARCHITECT_MD), 'architect.md: review comments are all applied'],
+      [/apply \*\*every\*\* one/.test(ARCHITECT_MD), 'architect.md: review comments are all applied'],
       [schemas.plan.required.includes('batches') && schemas.plan.properties.steps.items.required.includes('tests'), 'both are required answers'],
       [schemas.plan.properties.steps.items.properties.tests.items.required.includes('protects'), 'a planned test without a reason is refused'],
+    ],
+  },
+  // ── written for review: a picture, one decision for each question ──────────
+  {
+    name: 'the plan and the design contract must each carry the review part, and are told how to write it',
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
+    responder: (l) => (l === 'research' ? RESEARCH_API : l === 'design' ? DESIGN : null),
+    expect: ({ schemas, prompts }) => {
+      const review = schemas.design.properties.review
+      const decision = review.properties.decisions.items
+      return [
+        [schemas.design.required.includes('review'), 'a contract with no review part is refused'],
+        [['title', 'today', 'outcome', 'howItWorks', 'diagram', 'decisions', 'responses'].every((k) => review.required.includes(k)), 'every part of the first screen is asked for'],
+        [['kind', 'question', 'why', 'example', 'choices', 'recommendation'].every((k) => decision.required.includes(k)), 'a decision states its question, why, an example, its choices and a recommendation'],
+        [['label', 'consequence', 'recommended'].every((k) => decision.properties.choices.items.required.includes(k)), 'a choice says what follows from it'],
+        [review.properties.diagram.required.includes('nodes') && review.properties.diagram.properties.edges.items.required.includes('label'), 'every arrow in a diagram says what it does'],
+        [['to', 'disposition', 'changed', 'where', 'open'].every((k) => review.properties.responses.items.required.includes(k)), 'an answer to a comment says what changed, where, and what is open'],
+        [/"Written for review" section of your instructions/.test(prompts.design) && /never choose a side without saying so/.test(prompts.design), 'the contract prompt points at the standard'],
+        [/## Written for review/.test(ARCHITECT_MD) && /write the rest of the document on that choice/.test(ARCHITECT_MD), 'architect.md: the standard is stated where the Architect loads it'],
+        [/Quote both in `sources`/.test(ARCHITECT_MD) && /A diagram, always/.test(ARCHITECT_MD), 'architect.md: contradictions and the diagram'],
+      ]
+    },
+  },
+  {
+    name: 'the plan prompt asks for the review part, and so does a revision after a refuted claim',
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
+    responder: (l, n) => (l === 'research' ? RESEARCH : l === 'plan:corrected' ? REWRITE : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk
+      : l.startsWith('verify-plan') ? claimsBad : null),
+    expect: ({ schemas, prompts }) => [
+      [schemas.plan.required.includes('review'), 'a plan with no review part is refused'],
+      [schemas.plan.properties.batches.items.required.includes('works'), 'a batch says what works when it is complete'],
+      [/"Written for review" section of your instructions/.test(prompts.plan), 'the plan prompt points at the standard'],
+      [/what happens today and after, a diagram of the whole change/.test(prompts.plan) && !/ALREADY agreed/.test(prompts.plan), 'with no contract, the plan carries the whole first screen'],
+      [/"Written for review" section of your instructions/.test(prompts['plan:revised']) && /bring `review` in line/.test(prompts['plan:revised']), 'a revised plan keeps its review part true'],
+      [/what works when the batch is complete/.test(ARCHITECT_MD), 'architect.md: a batch leads with its outcome'],
     ],
   },
   // ── review comments at the design and plan stops ──────────────────────────
   {
     name: 'comments on the design contract send it back to the Architect, and the run stops for another look',
-    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'design', approved: { refine: REFINE_API },
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'design', approved: { research: RESEARCH_API },
       comments: ['return the total as a whole number of cents'] },
     responder: (l) => (l === 'design:revised' ? DESIGN : null),
     expect: ({ result, calls, prompts }) => [
@@ -1301,36 +1459,41 @@ const scenarios = [
       [/whole number of cents/.test(prompts['design:revised']), 'the comment must reach the Architect'],
       [/JSON file \/run\/design\.json\. Read it first/.test(prompts['design:revised']), 'the Architect revises the version the user reviewed'],
       [/COMPLETE revised contract/.test(prompts['design:revised']) && /never drop one silently/.test(prompts['design:revised']), 'the whole contract comes back, and no comment is dropped'],
+      [/Answer each one in `review\.responses`/.test(prompts['design:revised']), 'each comment gets an answer the user can follow'],
+      [/keep each saved decision with its `answer`/.test(prompts['design:revised']) && /`invalidated`/.test(prompts['design:revised']), 'a saved decision is kept, and a broken one is flagged'],
+      [/\*\*`review\.responses`\*\* has one entry for each comment and each saved decision/.test(ARCHITECT_MD) && /set `invalidated` on that decision/.test(ARCHITECT_MD), 'architect.md: how a revision is made easy to follow'],
+      [/no approve and no reject/.test(ARCHITECT_MD), 'architect.md: the page sends comments, not a verdict'],
     ],
   },
   {
     name: 'a revised contract is asked for where the feature has none — refused',
-    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'design', approved: { refine: REFINE }, comments: ['x'] },
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'design', approved: { research: RESEARCH }, comments: ['x'] },
     responder: () => null,
     throws: /startFrom: 'design' needs a run folder and requirements that name a contract surface/,
     expect: () => [],
   },
   {
     name: 'comments on the plan reach the Architect together with the plan they were made on',
-    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { refine: REFINE },
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run', startFrom: 'plan', approved: { research: RESEARCH },
       comments: ['build the importer before the page'] },
     responder: (l) => (l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : claimsOk),
     expect: ({ result, prompts }) => [
       [result.outcome === 'awaiting-plan-approval', `the revised plan goes back through the gate, got ${result.outcome}`],
       [/importer before the page/.test(prompts.plan) && /JSON file \/run\/plan\.json\. Read it first/.test(prompts.plan), 'the Architect revises the reviewed plan'],
       [/COMPLETE revised plan/.test(prompts.plan), 'the whole plan comes back'],
+      [/Answer each one in `review\.responses`/.test(prompts.plan), 'each comment on the plan gets an answer'],
     ],
   },
   {
     name: 'a first contract and a first plan are told nothing about a review',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
-    responder: (l) => (l === 'refine' ? REFINE : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : claimsOk),
+    responder: (l) => (l === 'research' ? RESEARCH : l.startsWith('plan') ? PLAN : l === 'check-criteria' ? critOk : claimsOk),
     expect: ({ prompts }) => [[!/has REVIEWED/.test(prompts.plan), 'no review has happened yet']],
   },
   // ── batches: one call per slice of the plan ────────────────────────────────
   {
     name: 'a batch builds only its own steps',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: PLAN3 }, batch: BATCH1 },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: PLAN3 }, batch: BATCH1 },
     responder: (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac : l.startsWith('verify') ? vpass
       : l.startsWith('review') ? find([]) : iter({}),
     expect: ({ result, prompts }) => [
@@ -1344,7 +1507,7 @@ const scenarios = [
   },
   {
     name: 'a later batch keeps its step numbers',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: PLAN3 }, batch: BATCH2 },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: PLAN3 }, batch: BATCH2 },
     responder: (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac : l.startsWith('verify') ? vpass
       : l.startsWith('review') ? find([]) : iter({}),
     expect: ({ prompts }) => [
@@ -1355,14 +1518,14 @@ const scenarios = [
   },
   {
     name: 'a batch that names a step the plan does not have is refused',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: PLAN3 }, batch: { index: 1, count: 2, title: 'x', steps: [2, 7] } },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: PLAN3 }, batch: { index: 1, count: 2, title: 'x', steps: [2, 7] } },
     responder: () => null,
     throws: /names step\(s\) 7, but the plan has steps 1 to 3/,
     expect: () => [],
   },
   {
     name: 'a batch that is not the last owes no live check, and may defer criteria to a later one',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: PLAN3 }, batch: BATCH1 },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: PLAN3 }, batch: BATCH1 },
     responder: (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac
       : l.startsWith('verify') ? { ...vpass, ranLive: false, notYet: [{ criterion: 'c1', why: 'needs the page from batch 2' }] }
       : l.startsWith('review') ? find([]) : iter({}),
@@ -1374,7 +1537,7 @@ const scenarios = [
   },
   {
     name: 'the last batch owes the live check, and defers nothing',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: PLAN3 }, batch: BATCH2 },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: PLAN3 }, batch: BATCH2 },
     responder: (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac
       : l.startsWith('verify') ? { ...vpass, ranLive: false } : l.startsWith('review') ? find([]) : iter({}),
     expect: ({ result, prompts }) => [
@@ -1384,7 +1547,7 @@ const scenarios = [
   },
   {
     name: 'review comments rework the built batch: the comments are applied, not the plan',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: PLAN3 }, batch: BATCH1, revisions: ['name the column total_cents'] },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: PLAN3 }, batch: BATCH1, revisions: ['name the column total_cents'] },
     responder: (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac : l.startsWith('verify') ? vpass
       : l.startsWith('review') ? find([]) : iter({}),
     expect: ({ result, prompts }) => [
@@ -1399,7 +1562,7 @@ const scenarios = [
   },
   {
     name: 'a comment on an earlier batch reaches the engineer of the next one',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: PLAN3 }, batch: BATCH2, forward: ['show totals in the account currency'] },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: PLAN3 }, batch: BATCH2, forward: ['show totals in the account currency'] },
     responder: (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac : l.startsWith('verify') ? vpass
       : l.startsWith('review') ? find([]) : iter({}),
     expect: ({ result, prompts }) => [
@@ -1486,7 +1649,7 @@ const scenarios = [
   },
   {
     name: 'each batch keeps its own tool report',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: PLAN3 }, batch: BATCH2, pluginRoot: '/plugin' },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: PLAN3 }, batch: BATCH2, pluginRoot: '/plugin' },
     responder: (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac : l.startsWith('verify') ? vpass
       : l.startsWith('review') ? find([]) : iter({}),
     expect: ({ result }) => [[result.hygienePath === '/run/hygiene-b2.json', `got ${result.hygienePath}`]],
@@ -1494,7 +1657,7 @@ const scenarios = [
   // ── the approved contract follows the work into the build ─────────────────
   {
     name: 'the engineer builds to the contract, the reviewer checks against it, and Verify measures growth',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE_API, plan: PLAN } },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH_API, plan: PLAN } },
     responder: (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac
       : l.startsWith('verify') ? { ...vpass, growth: [{ workflow: 'read one total', measured: '4 ms at 10 lines, 38 ms at 100', holds: true }] }
       : l.startsWith('review') ? find([]) : iter({}),
@@ -1517,7 +1680,7 @@ const scenarios = [
   },
   {
     name: 'growth is measured once, not again after every fix',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE_API, plan: PLAN } },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH_API, plan: PLAN } },
     responder: (() => {
       let v = 0
       return (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac
@@ -1531,7 +1694,7 @@ const scenarios = [
   // ── committing a verified batch ────────────────────────────────────────────
   {
     name: 'a clean batch is committed when the caller asks, as a new commit of its own files',
-    args: { ...LOOP_ARGS, approved: { refine: REFINE, plan: PLAN3 }, batch: BATCH1, commit: true },
+    args: { ...LOOP_ARGS, approved: { research: RESEARCH, plan: PLAN3 }, batch: BATCH1, commit: true },
     responder: (l) => l.startsWith('implement') ? impl : l.startsWith('refactor') ? refac : l.startsWith('verify') ? vpass
       : l.startsWith('review') ? find([]) : l === 'commit' ? committed : iter({}),
     expect: ({ result, calls, prompts }) => [

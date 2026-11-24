@@ -15,7 +15,7 @@ import {
 import { progressOf } from '../plugins/masterdevs/hooks/lib/activity.mjs'
 import { journalRecord, locateSessionDir, projectSlug, readSessionRuns } from '../plugins/masterdevs/hooks/lib/run-source.mjs'
 import { paneLines } from '../plugins/masterdevs/hooks/lib/status-pane.mjs'
-import { addRuns, estimate, etaText, MAX_RUNS, runSpans, scanPastRuns } from '../plugins/masterdevs/hooks/lib/eta.mjs'
+import { addRuns, estimate, etaText, kindOf, MAX_RUNS, runSpans, scanPastRuns } from '../plugins/masterdevs/hooks/lib/eta.mjs'
 
 const T0 = 1_800_000_000_000
 const phase = (index, title) => ({ type: 'workflow_phase', index, title })
@@ -23,7 +23,7 @@ const agent = (o) => ({ type: 'workflow_agent', attempt: 1, state: 'progress', s
 const run = (o = {}) => ({
   workflowName: 'masterdevs-feature-loop', runId: 'r1', status: 'running', startTime: T0 - 600_000,
   result: null, args: { runDir: '/runs/r1' },
-  workflowProgress: [phase(1, 'Refine'), phase(2, 'Plan'), phase(3, 'Implement'), phase(5, 'Verify'), phase(6, 'Review'), phase(8, 'Polish'), ...(o.agents || [])],
+  workflowProgress: [phase(1, 'Research'), phase(2, 'Plan'), phase(3, 'Implement'), phase(5, 'Verify'), phase(6, 'Review'), phase(8, 'Polish'), ...(o.agents || [])],
   ...o,
 })
 
@@ -228,7 +228,7 @@ scenario('oversized, malformed and unreadable sources are reported, not thrown',
 const journal = (...events) => events.map((e) => JSON.stringify(e)).join('\n') + '\n'
 const LIVE = journal(
   { type: 'launched' },
-  { type: 'started', key: 'k1', agentId: 'a1', label: 'refine', phase: 'Refine' },
+  { type: 'started', key: 'k1', agentId: 'a1', label: 'research', phase: 'Research' },
   { type: 'result', key: 'k1', agentId: 'a1', result: { requirements: 'Ctrl+D opens a dialog' } },
   { type: 'started', key: 'k2', agentId: 'a2', label: 'plan', phase: 'Plan' },
   { type: 'started', key: 'k3', agentId: 'a3', label: 'check-criteria', phase: 'Plan' },
@@ -376,20 +376,52 @@ scenario('several live agents each get a header and marker; a short pane counts 
   const wide = paneLines({ ...view3(marks3), width: 80, rows: 60 }).map((l) => l.text)
   const v = wide.findIndex((l) => l.startsWith('VERIFIER · verify:1.0'))
   const r = wide.findIndex((l) => l.startsWith('REVIEWER · review:reviewer:1'))
-  assert.equal(wide[v + 1], 'Step 2 of 4 · Run the criteria checks')
-  assert.equal(wide[r + 1], 'Fix 1 of 3 · Close the dialog on Escape')
+  assert.equal(wide[v + 1], '  Step 2 of 4 · Run the criteria checks')
+  assert.equal(wide[r + 1], '  Fix 1 of 3 · Close the dialog on Escape')
+  assert.ok(wide[v].endsWith(' 1m 00s') && !wide[v].includes('ELAPSED'), wide[v])
   assert.equal(wide.filter((l) => l.startsWith('REVIEWER · review:xxx')).length, 1, 'an agent with no marker is its header alone')
   assert.ok(!wide.some((l) => /more agent/.test(l)), 'all three fit: nothing counted')
-  // Headline, facts and next take 3 rows; each section takes a blank row plus its lines, and a row is
-  // kept for the count while more remain.
-  const short = paneLines({ ...view3(marks3), width: 80, rows: 10 })
-  assert.ok(short.length <= 10, String(short.length))
-  assert.equal(short.filter((l) => l.tone === 'header').length, 2)
-  assert.equal(short[short.length - 1].text, '+1 more agent(s) running — enlarge the pane to see them')
-  const tiny = paneLines({ ...view3(marks3), width: 80, rows: 7 })
-  assert.ok(tiny.length <= 7, String(tiny.length))
-  assert.equal(tiny.filter((l) => l.tone === 'header').length, 1)
-  assert.match(tiny[tiny.length - 1].text, /^\+2 more agent\(s\) running/)
+  // Headline and next take 2 rows, one blank row separates the agents, and a row is kept for the
+  // count while more remain. The three sections take 5 rows, so 8 rows hold everything.
+  const at = (rows) => paneLines({ ...view3(marks3), width: 80, rows })
+  const headers = (lines) => lines.filter((l) => l.tone === 'header').length
+  assert.equal(at(8).length, 8)
+  assert.equal(headers(at(8)), 3)
+  assert.equal(headers(at(7)), 1)
+  assert.equal(at(7)[at(7).length - 1].text, '+2 more agent(s) running — enlarge the pane to see them')
+  // Not even one whole section fits: its header alone, then the count.
+  assert.deepEqual(at(5).slice(3).map((l) => l.tone), ['header', 'dim'])
+  assert.match(at(5)[4].text, /^\+2 more agent\(s\) running/)
+  assert.equal(headers(at(4)), 0)
+  assert.match(at(4)[3].text, /^\+3 more agent\(s\) running/)
+  // The pane never draws past its rows (the two lines above the agents are always drawn).
+  for (let rows = 1; rows <= 12; rows++) assert.ok(at(rows).length <= Math.max(2, rows), `${rows} rows: drew ${at(rows).length}`)
+  assert.ok(at(3).every((l) => l.text !== ''), 'no blank row with nothing under it')
+})
+
+scenario('each fact is said once: no product name, no "running", no line for a single agent', () => {
+  const d = run({ startTime: T0 - 66_000, agents: [agent({ label: 'research', phaseTitle: 'Research', agentId: 'ref', startedAt: T0 - 66_000 })] })
+  const view = viewFor({ found: { dir: '/s' }, records: [d], now: T0 })
+  const lines = paneLines({ view, width: 80 })
+  assert.equal(lines[0].text, 'Research · 1m 06s')
+  assert.ok(lines[1].text.startsWith('next: '), lines[1].text)
+  assert.equal(lines.length, 2)
+  const text = lines.map((l) => l.text).join('\n')
+  for (const gone of ['MasterDevs', 'running', 'RESEARCHER', 'ELAPSED', 'last progress', 'no progress recorded']) {
+    assert.ok(!text.includes(gone), `draws "${gone}"`)
+  }
+  assert.equal(text.match(/1m 06s/g).length, 1)
+  // A retry is news, so the headline says it.
+  const again = run({ agents: [agent({ label: 'implement:1 (retry 1)', phaseTitle: 'Implement', agentId: 'eng' })] })
+  assert.equal(paneLines({ view: viewFor({ found: { dir: '/s' }, records: [again], now: T0 }), width: 80 })[0].text, 'Implement · retry · 10m 00s')
+  // A run that ended says how; one that could not be found says so without the product name.
+  const over = { ...d, status: 'completed', durationMs: 66_000, result: { outcome: 'awaiting-plan-approval' } }
+  const ended = paneLines({ view: viewFor({ found: { dir: '/s' }, records: [over], now: T0 }), width: 120 })
+  assert.match(ended[0].text, /plan ready — waiting for your approval · 1m 06s$/)
+  assert.ok(!ended.some((l) => l.tone === 'header'))
+  assert.equal(paneLines({ view: { kind: 'starting' }, width: 80 })[0].text, 'looking for this session’s run…')
+  assert.equal(paneLines({ view: { kind: 'none' }, width: 80 })[0].text, 'no run in this session')
+  assert.equal(paneLines({ view: { kind: 'unavailable' }, width: 80 })[0].text, 'status unavailable')
 })
 
 scenario('no tool-call activity is ever drawn: no captions, times, "(sampled)" or placeholder', () => {
@@ -403,8 +435,8 @@ scenario('no tool-call activity is ever drawn: no captions, times, "(sampled)" o
       assert.ok(!text.includes(gone), `${width}: draws "${gone}"`)
     }
     assert.ok(!/\d{1,2}:\d{2}:\d{2}/.test(text), `${width}: draws a time stamp`)
-    const header = lines.findIndex((l) => l.tone === 'header')
-    assert.equal(lines.length, header + 1, 'the agent section is its header alone')
+    assert.ok(!lines.some((l) => l.tone === 'header'), 'one live agent gets no line of its own')
+    assert.equal(lines[0].text, 'Implement · 10m 00s')
   }
 })
 
@@ -473,9 +505,20 @@ scenario('ETA: past the usual finish says so instead of inventing a time; a pass
 })
 
 scenario('ETA: the planning call says "plan ready", and is estimated only from planning runs', () => {
-  const plans = [10, 20, 30].map((m, i) => ({ runId: `p${i}`, kind: 'plan', end: T0 + m * MIN, phases: { Refine: T0 } }))
-  const d = run({ agents: [agent({ label: 'refine', phaseTitle: 'Refine', startedAt: T0 - MIN })] })
+  const plans = [10, 20, 30].map((m, i) => ({ runId: `p${i}`, kind: 'plan', end: T0 + m * MIN, phases: { Research: T0 } }))
+  const d = run({ agents: [agent({ label: 'research', phaseTitle: 'Research', startedAt: T0 - MIN })] })
   assert.match(etaText(estimate(plans, d, T0), T0, hhmm), /^plan ready ~/)
+})
+
+scenario('a run recorded before the first step was renamed reads as Research, and its saved times still give an estimate', () => {
+  const old = run({ startTime: T0 - 66_000, agents: [agent({ label: 'refine', phaseTitle: 'Refine', agentId: 'ref', startedAt: T0 - 66_000 })] })
+  assert.equal(paneLines({ view: viewFor({ found: { dir: '/s' }, records: [old], now: T0 }), width: 80 })[0].text, 'Research · 1m 06s')
+  assert.equal(kindOf(old), 'plan')
+  // The history was saved under the old phase name; a run under the new name is estimated from it.
+  const saved = [10, 20, 30].map((m, i) => ({ runId: `p${i}`, kind: 'plan', end: T0 + m * MIN, phases: { Refine: T0 } }))
+  const now = run({ agents: [agent({ label: 'research', phaseTitle: 'Research', startedAt: T0 - MIN })] })
+  assert.match(etaText(estimate(saved, now, T0), T0, hhmm), /^plan ready ~/)
+  assert.match(etaText(estimate(saved, old, T0), T0, hhmm), /^plan ready ~/)
 })
 
 scenario('ETA history: timing only, normal finishes only, newest kept, one entry per run', () => {
@@ -546,16 +589,17 @@ scenario('step markers: only the exact file and line shape count, cleaned like a
   assert.ok(!at('Step 1 of 2: a\u202eb').title.includes('\u202e'))
 })
 
-scenario('pane: the step shows in the headline and under the agent, and not once the run is over', () => {
+scenario('pane: the step shows once, under the headline, and not once the run is over', () => {
   const d = run({ agents: [agent({ label: 'implement:1', phaseTitle: 'Implement', agentId: 'eng' })] })
   const progress = { eng: { kind: 'step', step: 3, of: 7, title: 'Add the shortcut listener' } }
   const lines = paneLines({ view: viewFor({ found: { dir: '/s' }, records: [d], now: T0 }), progress, width: 80 }).map((l) => l.text)
-  assert.ok(lines[0].startsWith('MasterDevs · Implement · step 3 of 7 · running'), lines[0])
-  const header = lines.findIndex((l) => l.startsWith('ENGINEER · implement:1'))
-  assert.equal(lines[header + 1], 'Step 3 of 7 · Add the shortcut listener')
+  assert.equal(lines[0], 'Implement · 10m 00s')
+  assert.equal(lines[1], 'Step 3 of 7 · Add the shortcut listener')
+  assert.equal(lines.join('\n').match(/3 of 7/g).length, 1)
+  assert.ok(!lines.some((l) => l.includes('ENGINEER')), 'one live agent gets no line of its own')
   const over = { ...d, status: 'completed', durationMs: 60_000, result: { outcome: 'passed' } }
   const ended = paneLines({ view: viewFor({ found: { dir: '/s' }, records: [over], now: T0 }), progress, width: 80 })
-  assert.ok(!ended[0].text.includes('step 3 of 7'))
+  assert.ok(!ended.some((l) => l.text.includes('3 of 7')))
 })
 
 // ── runner ──────────────────────────────────────────────────────────────────

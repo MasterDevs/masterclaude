@@ -23,10 +23,11 @@ declare module 'claude-code' {
       autoOpened: string | null
       hint: boolean
       session: string
-      transcript: { sessionId: string; path: string } | null
       launches: string[]
       progress: Record<string, MasterdevsProgress>
       autoClosed: string | null
+      // The newest review page that waits for the person: reviewOf() in hooks/lib/activity.mjs.
+      review: { url: string; kind: 'design' | 'plan' | 'changes' | 'document'; batch: number | null } | null
     }
   }
 }

@@ -1,8 +1,8 @@
 export const meta = {
   name: 'masterdevs-feature-loop',
-  description: 'One RPI-style loop in a single worktree: Refine the requirements, state the design contract when the feature changes one (STOP for approval), Plan the design (strongest model) then STOP for human approval, and on the build call Implement → Refactor → (Verify ∥ Review) → Iterate. The loop repeats ONLY while critical/high findings or a failed verification remain; medium/low findings are batched into a single closing Polish pass instead of buying another full round. Each phase runs in a fresh context seeded by the prior phase\'s terse artifact, so context stays small and cheap.',
+  description: 'One RPI-style loop in a single worktree: Research the code and settle the requirements, state the design contract when the feature changes one (STOP for approval), Plan the design (strongest model) then STOP for human approval, and on the build call Implement → Refactor → (Verify ∥ Review) → Iterate. The loop repeats ONLY while critical/high findings or a failed verification remain; medium/low findings are batched into a single closing Polish pass instead of buying another full round. Each phase runs in a fresh context seeded by the prior phase\'s terse artifact, so context stays small and cheap.',
   phases: [
-    { title: 'Refine', detail: 'clarify requirements, research code/specs, define success criteria' },
+    { title: 'Research', detail: 'clarify requirements, research code/specs, define success criteria' },
     { title: 'Plan', detail: 'design contract when a contract changes, then the handoff-ready plan (playbook patterns + lessons)' },
     { title: 'Implement', detail: 'build the plan step by step' },
     { title: 'Refactor', detail: 'catch refactor opportunities the implementation created' },
@@ -17,17 +17,17 @@ export const meta = {
 // { brief, playbookDir, rosterPath, runDir }  — runDir: a scratch dir for human-readable artifacts.
 // On the FIRST call the skill also passes:
 //   intent: {outcome, user, whyNow, success, constraint, outOfScope} — confirmed with the user in the
-//           skill's interview. Settled scope; Refine researches against it instead of re-deriving it.
+//           skill's interview. Settled scope; Research works against it instead of re-deriving it.
 // On the second call the skill also passes:
-//   approved:      {refine, plan}   — the approved requirements, and the plan as a MANIFEST: its summary
+//   approved:      {research, plan}   — the approved requirements, and the plan as a MANIFEST: its summary
 //                  and each step's title and files. The full plan stays in <runDir>/plan.json, where the
 //                  build agents read it. (A caller may still pass the whole plan; it is then inlined.)
 //   userReviewers: [{name, agentType, model}] — the user roster, already read (saves an agent spawn)
 // All three fall back gracefully when absent, so the workflow still runs standalone.
 // Between the two, only when the feature changes a contract (a table, an API, a payload, a query, an
-// algorithm, a flow, a dependency, a UI surface): the first call stops EARLY with the design contract
+// algorithm, the structure of a workflow, a flow, a dependency, a UI surface): the first call stops EARLY with the design contract
 // (`awaiting-design-approval`), and a call with startFrom: 'plan' writes the plan against the approved
-// contract in <runDir>/design.json. It takes `approved: {refine}`.
+// contract in <runDir>/design.json. It takes `approved: {research}`.
 // Review comments at either stop go back to the Architect, who revises the document it wrote:
 //   startFrom: 'design', comments: [text] — revise the contract, then stop for approval again.
 //   startFrom: 'plan',   comments: [text] — revise the plan, then stop at the plan gate again.
@@ -54,7 +54,7 @@ if (!brief || !playbookDir) {
   throw new Error('feature-loop requires args.brief and args.playbookDir — got keys: [' + Object.keys(input).join(', ') + ']')
 }
 
-// Confirmed intent from the skill's interview, rendered for the Refine prompt. Accepts the structured
+// Confirmed intent from the skill's interview, rendered for the Research prompt. Accepts the structured
 // object or a pre-formatted restate string.
 const intent = input.intent || null
 const intentBlock = !intent ? '' : (typeof intent === 'string' ? intent : [
@@ -196,9 +196,9 @@ const TEST_SCOPE_RULE =
     : ``)
 
 // ── Schemas ────────────────────────────────────────────────────────────────
-const CONTRACT_SURFACES = ['data-model', 'api', 'payload', 'query', 'algorithm', 'flow', 'dependency', 'ui']
+const CONTRACT_SURFACES = ['data-model', 'api', 'payload', 'query', 'algorithm', 'workflow', 'flow', 'dependency', 'ui']
 
-const REFINE_SCHEMA = {
+const RESEARCH_SCHEMA = {
   type: 'object', additionalProperties: false,
   required: ['requirements', 'successCriteria', 'verifyMethod', 'openQuestions', 'contractSurfaces'],
   properties: {
@@ -207,7 +207,7 @@ const REFINE_SCHEMA = {
     // people will depend on a shape this feature decides — so that shape is written down and approved
     // BEFORE the plan, in the design contract. Empty means there is nothing to agree first.
     contractSurfaces: { type: 'array', items: { type: 'string', enum: CONTRACT_SURFACES } },
-    // What research could not settle. Each carries the answer Refine recommends, so a question never
+    // What research could not settle. Each carries the answer Research recommends, so a question never
     // reaches the user without a default. Only `blocksPlan` ones stop the run; the rest travel into the
     // plan as assumptions and are shown at the one approval gate. Before this, any open question
     // stopped the run — an extra interruption for something the user would have answered "yes, that".
@@ -279,21 +279,101 @@ const CLAIMS = { type: 'array', items: {
   },
 } }
 
+// What the review page shows first. A reviewer said the documents were hard to decide from: no picture,
+// open questions buried in prose, and no way to see what a comment had changed. So both documents carry
+// one `review` part, and every field in it is required so that each question is asked — an empty list
+// is a stated answer ("nothing is open", "this is the first version").
+const DIAGRAM = {
+  type: 'object', additionalProperties: false, required: ['kind', 'title', 'caption', 'nodes', 'edges'],
+  properties: {
+    kind: { type: 'string', enum: ['flow', 'sequence', 'state', 'entity'] },
+    title: { type: 'string' }, caption: { type: 'string' },
+    nodes: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['id', 'label'],
+      properties: {
+        id: { type: 'string' }, label: { type: 'string' }, group: { type: 'string' }, note: { type: 'string' },
+        change: { type: 'string', enum: ['', 'new', 'changed', 'removed'] },
+        files: { type: 'array', items: { type: 'string' } },    // joins a part to the steps that touch it
+        fields: { type: 'array', items: { type: 'string' } },   // the columns of a table
+      },
+    } },
+    edges: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['from', 'to', 'label'],
+      properties: {
+        from: { type: 'string' }, to: { type: 'string' },
+        label: { type: 'string' },      // an action: what the first part does to the second
+        choice: { type: 'integer' },    // in a decision's diagram: the choice (1-based) this arrow exists under
+      },
+    } },
+  },
+}
+const REVIEW = {
+  type: 'object', additionalProperties: false,
+  required: ['title', 'today', 'outcome', 'howItWorks', 'diagram', 'decisions', 'responses'],
+  properties: {
+    title: { type: 'string' },     // the name of the feature
+    today: { type: 'string' },     // the behavior now
+    outcome: { type: 'string' },   // the result proposed
+    howItWorks: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['event', 'starts', 'result'],
+      properties: { event: { type: 'string' }, starts: { type: 'string' }, result: { type: 'string' }, needsDecision: { type: 'boolean' } },
+    } },
+    diagram: DIAGRAM,
+    // One entry per open engineering question. The document is written on the recommended choice, so a
+    // reviewer who agrees has nothing to do, and one who does not sends back exactly one choice.
+    decisions: { type: 'array', items: {
+      type: 'object', additionalProperties: false,
+      required: ['kind', 'question', 'why', 'example', 'choices', 'recommendation'],
+      properties: {
+        kind: { type: 'string', enum: ['decision', 'contradiction', 'assumption'] },
+        needsDecision: { type: 'boolean' },   // the document is not right until the user answers
+        question: { type: 'string' }, why: { type: 'string' }, example: { type: 'string' },
+        choices: { type: 'array', items: {
+          type: 'object', additionalProperties: false, required: ['label', 'consequence', 'recommended'],
+          properties: { label: { type: 'string' }, consequence: { type: 'string' }, recommended: { type: 'boolean' } },
+        } },
+        recommendation: { type: 'string' },
+        sources: { type: 'array', items: {    // a contradiction: the two passages that disagree
+          type: 'object', additionalProperties: false, required: ['where', 'says'],
+          properties: { where: { type: 'string' }, says: { type: 'string' } },
+        } },
+        affects: { type: 'array', items: { type: 'string' } },   // steps, criteria and tests the answer changes
+        diagram: DIAGRAM,
+        answer: { type: 'string' },        // the label the user chose on an earlier version
+        invalidated: { type: 'string' },   // why a later change made that answer wrong
+      },
+    } },
+    // After a revision: what became of each comment and each saved decision. Empty on a first version.
+    responses: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['to', 'disposition', 'changed', 'where', 'open'],
+      properties: {
+        to: { type: 'string' },
+        disposition: { type: 'string', enum: ['applied', 'partly', 'declined', 'answered'] },
+        changed: { type: 'string' },
+        where: { type: 'array', items: { type: 'string' } },   // "step 3", "decision 2", "diagram", a section name
+        open: { type: 'string' },
+      },
+    } },
+  },
+}
+
 const PLAN_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['summary', 'steps', 'lenses', 'claims', 'batches'],
+  type: 'object', additionalProperties: false, required: ['summary', 'steps', 'lenses', 'claims', 'batches', 'review'],
   properties: {
     summary: { type: 'string' },
+    review: REVIEW,
     lenses: { type: 'array', items: { type: 'string' } },
     claims: CLAIMS,
     // How a large plan divides into slices that each leave the tree working, are verified on their
     // own, and are committed before the next starts. Empty means one pass is enough. Required so the
     // Architect decides it; the user approves the split at the plan gate.
     batches: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['title', 'steps', 'why'],
+      type: 'object', additionalProperties: false, required: ['title', 'steps', 'why', 'works'],
       properties: {
         title: { type: 'string' },
         steps: { type: 'array', items: { type: 'integer' } },   // 1-based step numbers
         why: { type: 'string' },                                // why this slice stands alone
+        works: { type: 'string' },                              // what works when this slice is complete
       },
     } },
     steps: { type: 'array', items: {
@@ -322,19 +402,40 @@ const PLAN_SCHEMA = {
   },
 }
 
+// A correction after the fact check: only the steps a false claim reached, each complete, and the claims
+// those steps now rest on. `rewrite` says the correction is not local: the whole plan is written again.
+const PLAN_CORRECTION_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['rewrite', 'steps', 'claims'],
+  properties: {
+    rewrite: { type: 'boolean' },
+    steps: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['number', 'step'],
+      properties: { number: { type: 'integer' }, step: PLAN_SCHEMA.properties.steps.items },   // 1-based, in the plan that was checked
+    } },
+    claims: CLAIMS,
+  },
+}
+
 // The design contract: the shapes other code and other people will depend on, agreed before the plan.
 // One uniform entry per changed surface keeps the document scannable — a reviewer reads "before" and
 // "after" for a table exactly as for an endpoint. Everything is required so every question is asked;
 // an empty list is a stated answer ("nothing fails differently", "the defaults hold").
 const DESIGN_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['summary', 'sections', 'failureModes', 'quality', 'growth', 'patterns'],
+  required: ['summary', 'sections', 'failureModes', 'quality', 'growth', 'patterns', 'review', 'research'],
   properties: {
     summary: { type: 'string' },   // plain language, for a reader who did not write it
+    review: REVIEW,
+    // What the Architect read to decide the contract, each fact with where it is. The plan is written by a
+    // fresh agent that used to find the same files again; it now starts from these.
+    research: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['where', 'finding'],
+      properties: { where: { type: 'string' }, finding: { type: 'string' } },
+    } },
     sections: { type: 'array', items: {
       type: 'object', additionalProperties: false, required: ['kind', 'name', 'change', 'before', 'after'],
       properties: {
-        kind: { type: 'string', enum: ['data-model', 'api', 'payload', 'query', 'algorithm', 'flow',
+        kind: { type: 'string', enum: ['data-model', 'api', 'payload', 'query', 'algorithm', 'workflow', 'flow',
           'dependency', 'ui-hook', 'ui-component'] },
         name: { type: 'string' },
         change: { type: 'string', enum: ['new', 'changed', 'removed'] },
@@ -347,6 +448,7 @@ const DESIGN_SCHEMA = {
           properties: { name: { type: 'string' }, sketch: { type: 'string' } },
         } },
         growth: { type: 'string' },   // how time grows with data volume (queries, algorithms)
+        inFlight: { type: 'string' }, // a workflow: what happens to executions already running at deploy
       },
     } },
     failureModes: { type: 'array', items: {   // partial failure, retry, two requests at once
@@ -697,7 +799,7 @@ const verifyAnswered = () => {
 }
 
 // The Plan runs on the strongest model, which has its own usage limit. Losing the run to that limit
-// wastes the Refine work already done, so a Plan that gets no answer is asked once more on the next
+// wastes the Research work already done, so a Plan that gets no answer is asked once more on the next
 // strongest model. (After a user skip this asks again; skipping the retry too stops the run.)
 async function withFallback(prompt, opts) {
   const out = await agent(prompt, opts)
@@ -766,13 +868,16 @@ const CONTEXT_DISCIPLINE =
   `keep only what the current step needs. If your context grows large, summarize what you've established into ` +
   `the artifact and continue from that summary rather than re-reading everything.`
 
-// Two calls: the first runs Refine+Plan and STOPS for human plan approval; the second (startFrom:
+// Two calls: the first runs Research+Plan and STOPS for human plan approval; the second (startFrom:
 // 'implement') loads the approved (possibly human-edited) artifacts and runs the Implement→Iterate loop.
-const startFrom = input.startFrom || 'refine'
-let refine, plan
+const startFrom = input.startFrom || 'research'
+// The first step was named Refine. A session that loaded the skill before the rename still sends the
+// approved requirements under that name, so they are read under either.
+const approved = input.approved ? { ...input.approved, research: input.approved.research || input.approved.refine } : null
+let research, plan
 let claimChecks = null      // per-claim verdicts, surfaced at the approval gate
 let criteriaIssues = []     // success criteria that cannot be satisfied, or cannot be checked here
-let assumptions = []        // open questions the plan answered with Refine's recommended default
+let assumptions = []        // open questions the plan answered with Research's recommended default
 const assumptionsBlock = () => !assumptions.length ? `` :
   `Assumptions. Research left these questions open. Build the plan on the recommended answer of each; ` +
   `the user sees them at the approval gate and may change one:\n` +
@@ -799,13 +904,15 @@ const PERSIST_SCHEMA = { type: 'object', additionalProperties: false, required: 
 // The approved design contract exists exactly when research found a contract surface and there is a
 // run folder to keep it in. The script cannot look at the disk, so it derives this from the two facts
 // it does have, the same way on every call.
-const hasDesign = () => !!(designPath && refine && (refine.contractSurfaces || []).length)
+const hasDesign = () => !!(designPath && research && (research.contractSurfaces || []).length)
 const designBlock = () => !hasDesign() ? `` :
   `The user approved a DESIGN CONTRACT for this feature: the JSON file ${designPath}. Read it before you ` +
   `plan. The plan must build exactly those shapes — the same names, fields, types, flows and component ` +
   `states — and meet its growth statements. Where a step truly has to depart from the contract, say so ` +
   `in that step's \`guidance\` with the reason: a silent difference is a defect, and the plan is checked ` +
-  `against the contract before the user sees it.\n\n`
+  `against the contract before the user sees it. Its \`research\` lists what was already read to decide ` +
+  `the contract, each fact with where it is: start from it, and read or search again only for what it ` +
+  `does not cover.\n\n`
 
 // What makes the plan reviewable by someone who did not write it, and buildable in slices.
 const PLAN_SHAPE_RULE =
@@ -813,11 +920,53 @@ const PLAN_SHAPE_RULE =
   `who did not write it; \`tests\` per step, each with what it protects; and \`batches\`, proposed only ` +
   `when the plan is too large for one pass and left empty otherwise.`
 
+// The review page shows `review` first. The standard is in architect.md, the one place it is stated.
+const REVIEW_RULE =
+  `Fill \`review\` as the "Written for review" section of your instructions defines it: the name of the ` +
+  `feature, what happens today and after, a diagram of the whole change, and one decision for each open ` +
+  `question, with a concrete example and your recommendation. Write the document on the recommended ` +
+  `choice of each decision. Where two sources disagree, make it a decision that quotes both — never ` +
+  `choose a side without saying so.`
+
+// With an agreed design the reader has already seen what changes and how it works. A plan that wrote it
+// all again made the two pages look the same, and the user waited while it was written. So the review
+// part of such a plan holds only what the plan adds.
+const planReviewRule = () => !hasDesign() ? REVIEW_RULE :
+  `Fill \`review\` for a reader who has ALREADY agreed the design contract, as the "Written for review" ` +
+  `section of your instructions defines for a plan that follows a contract. The contract says what happens ` +
+  `today, what happens after, and how it works: do not write those again. Leave \`today\` and ` +
+  `\`howItWorks\` empty, and give \`outcome\` in one sentence. In \`diagram\`, draw the build: which ` +
+  `step or batch builds which part of the contract. In \`decisions\`, give only the questions this plan ` +
+  `opens, and never ask again what the contract settled. Write the plan on the recommended choice of each ` +
+  `decision.`
+
 const PLAN_SIZE_RULE =
   `Size. Every agent that builds from this plan reads all of it, and the time this step takes follows the ` +
   `amount you write. Keep the whole plan under about ${PLAN_CHAR_BUDGET} characters of JSON: one spec line ` +
   `per design decision, no restated requirements, no instruction repeated across steps. If the work cannot ` +
-  `be specified in that space, say so in \`summary\` rather than cutting a step short.`
+  `be specified in that space, say so in \`summary\` rather than cutting a step short. \`review\` is read ` +
+  `by the user, not by the build, and does not count toward this size.`
+
+// The size the build pays for: every part of the plan that a build agent reads. `review` is for the user.
+const buildPart = (p) => ({ ...p, review: undefined })
+
+// ── A local correction after the fact check ─────────────────────────────────
+// A false claim is most often local: a count or a name that one or two steps used. Writing the whole plan
+// again for that took as long as writing it the first time, with the user waiting. So the Architect is
+// asked first for only the steps the claim reached. The answer is used only when it is exactly that:
+// complete steps, each at a number the plan has, each once. Anything else, or the Architect saying the
+// correction is not local, and the whole plan is written again.
+const applyCorrection = (p, fix) => {
+  const steps = (fix && fix.steps) || []
+  if (!fix || fix.rewrite || !steps.length) return null
+  const numbers = steps.map((x) => x.number)
+  if (new Set(numbers).size !== numbers.length) return null
+  if (numbers.some((n) => n < 1 || n > p.steps.length)) return null
+  const next = p.steps.slice()
+  for (const x of steps) next[x.number - 1] = x.step
+  // Only the claims the corrected steps rest on are checked again; every other claim keeps its verdict.
+  return { ...p, steps: next, claims: fix.claims || [] }
+}
 
 // ── Review comments on a document the user has already seen ─────────────────
 // Every stop shows one review page, and the page sends back comments. At the design and plan stops a
@@ -825,10 +974,13 @@ const PLAN_SIZE_RULE =
 // run folder, applies what the user asked, and returns the whole document again for another look.
 const reviewComments = Array.isArray(input.comments) ? input.comments.filter(Boolean) : []
 const commentsBlock = (file, noun) => (!reviewComments.length || !file) ? `` :
-  `The user has REVIEWED an earlier version of this ${noun} — the JSON file ${file}. Read it first. They ` +
-  `asked for these changes:\n${reviewComments.map((c) => `- ${c}`).join('\n')}\n` +
+  `The user has REVIEWED an earlier version of this ${noun} — the JSON file ${file}. Read it first. These ` +
+  `are their comments and the decisions they saved:\n${reviewComments.map((c) => `- ${c}`).join('\n')}\n` +
   `Apply every one, keep everything they did not comment on, and return the COMPLETE revised ${noun}. ` +
-  `Where a comment cannot be met, say so in \`summary\` with the reason — never drop one silently.\n\n`
+  `Answer each one in \`review.responses\`, keep each saved decision with its \`answer\`, and mark an ` +
+  `earlier answer that this revision makes wrong as \`invalidated\` — as the "When the user sends review ` +
+  `comments" section of your instructions defines. A comment you cannot meet is \`declined\` with the ` +
+  `reason — never drop one silently.\n\n`
 const designLabel = startFrom === 'design' ? 'design:revised' : 'design'
 
   // ── Design contract — only when the feature changes one ───────────────────
@@ -839,7 +991,7 @@ const designLabel = startFrom === 'design' ? 'design:revised' : 'design'
   // none of them skips this entirely: no agent, no stop.
   // It needs a run folder, because the approved contract has to outlive this call.
 async function designStop() {
-  const surfaces = refine.contractSurfaces || []
+  const surfaces = research.contractSurfaces || []
   if (surfaces.length && !designPath) log('no run folder — the design contract step is skipped')
   if (surfaces.length && designPath) {
     phase('Plan')
@@ -848,23 +1000,24 @@ async function designStop() {
       `that other code and other people will depend on. The user approves it, and the plan is then checked ` +
       `against it — so decide here. Follow the "Design contract" section of your instructions.\n\n` +
       commentsBlock(designPath, 'contract') +
-      `Requirements:\n${refine.requirements}\n\n` +
-      `Success criteria:\n${JSON.stringify(refine.successCriteria, null, 2)}\n\n` +
+      `Requirements:\n${research.requirements}\n\n` +
+      `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
       assumptionsBlock() +
       // The standard itself — full shapes, component states, growth, failure cases, the default quality
       // rules — is in architect.md, the one place it is stated. This prompt carries only the task.
       `Research found that this feature creates or changes: ${surfaces.join(', ')}. State one section per ` +
       `new or changed surface, and nothing the feature leaves alone. \`quality\` holds ONLY departures ` +
-      `from the defaults your instructions list.\n\n${playbookNote}`,
+      `from the defaults your instructions list. Fill \`research\` as that section defines it: the plan ` +
+      `starts from it.\n\n` + REVIEW_RULE + `\n\n${playbookNote}`,
       { label: designLabel, phase: 'Plan', schema: DESIGN_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
     )
-    if (!design) return stopNoAnswer(designLabel, { requirements: refine.requirements })
+    if (!design) return stopNoAnswer(designLabel, { requirements: research.requirements })
     if (input.persist) {
       const kept = await agent(
         `Write these two JSON documents to disk EXACTLY as given — same keys, same values, nothing added, ` +
         `nothing reworded, nothing left out. Create the folder if it is missing. Then read each file back ` +
         `and confirm it parses as JSON.\n\n` +
-        `1) ${reqPath}\n${JSON.stringify(refine)}\n\n2) ${designPath}\n${JSON.stringify(design)}`,
+        `1) ${reqPath}\n${JSON.stringify(research)}\n\n2) ${designPath}\n${JSON.stringify(design)}`,
         { label: 'persist-artifacts', phase: 'Plan', agentType: 'general-purpose', model: 'sonnet', schema: PERSIST_SCHEMA }
       )
       if (!kept) noAnswer('persist-artifacts')
@@ -880,7 +1033,7 @@ async function designStop() {
       qualityDeviations: design.quality.performance.length + design.quality.scale.length + design.quality.security.length,
       growth: design.growth,
       assumptions,
-      liveCheck: { mode: liveMode(refine), needs: (refine.verifyMethod && refine.verifyMethod.needs) || [] },
+      liveCheck: { mode: liveMode(research), needs: (research.verifyMethod && research.verifyMethod.needs) || [] },
       agentFailures,
       requirementsPath: reqPath,
       designPath,
@@ -893,7 +1046,7 @@ async function designStop() {
 if (startFrom === 'implement') {
   // ── Resume after plan approval: use the artifacts the skill already read, else load them ──
   phase('Plan')
-  let loaded = (input.approved && input.approved.refine && input.approved.plan) ? input.approved : null
+  let loaded = (approved && approved.research && approved.plan) ? approved : null
   if (loaded) {
     log('using approved artifacts passed in args')
   } else {
@@ -902,17 +1055,17 @@ if (startFrom === 'implement') {
     loaded = await agent(
       `Read these two JSON files. They are authoritative and may have been human-edited since approval. ` +
       `Modify nothing.\n1) Requirements: ${reqPath}\n2) Plan: ${planFilePath}\n` +
-      `Return {refine, plan}. \`refine\` is the requirements file's content, leaving out \`researchNotes\`. ` +
+      `Return {research, plan}. \`research\` is the requirements file's content, leaving out \`researchNotes\`. ` +
       `\`plan\` is ONLY the plan's \`summary\` and, for each step in order, its \`title\` and \`files\` — ` +
       `do not copy any other part of the plan: the agents that build from it read the file themselves.`,
       { label: 'load-approved', phase: 'Plan', agentType: 'general-purpose', model: 'sonnet',
-        schema: { type: 'object', additionalProperties: false, required: ['refine', 'plan'],
-          properties: { refine: REFINE_SCHEMA, plan: PLAN_MANIFEST_SCHEMA } } }
+        schema: { type: 'object', additionalProperties: false, required: ['research', 'plan'],
+          properties: { research: RESEARCH_SCHEMA, plan: PLAN_MANIFEST_SCHEMA } } }
     )
   }
   if (!loaded) { noAnswer('load-approved'); return stopNoAnswer('load-approved') }
-  if (!loaded.refine || !loaded.plan) throw new Error(`Could not load approved artifacts from ${runDir}`)
-  refine = loaded.refine
+  if (!loaded.research || !loaded.plan) throw new Error(`Could not load approved artifacts from ${runDir}`)
+  research = loaded.research
   plan = loaded.plan
   if (!Array.isArray(plan.steps) || plan.steps.length === 0) throw new Error('The approved plan has no steps')
 } else {
@@ -920,27 +1073,27 @@ if (startFrom === 'implement') {
   // ── Resume at the plan (after design approval) or at the contract (the user sent comments on it):
   //    the requirements arrive in args, else one agent reads them ──
   phase('Plan')
-  refine = (input.approved && input.approved.refine) || null
-  if (!refine) {
+  research = (approved && approved.research) || null
+  if (!research) {
     const loadedReq = await agent(
       `Read the JSON file ${reqPath}. It is authoritative and may have been human-edited since approval. ` +
-      `Modify nothing. Return {refine}: the file's content, leaving out \`researchNotes\`.`,
+      `Modify nothing. Return {research}: the file's content, leaving out \`researchNotes\`.`,
       { label: 'load-requirements', phase: 'Plan', agentType: 'general-purpose', model: 'sonnet',
-        schema: { type: 'object', additionalProperties: false, required: ['refine'], properties: { refine: REFINE_SCHEMA } } }
+        schema: { type: 'object', additionalProperties: false, required: ['research'], properties: { research: RESEARCH_SCHEMA } } }
     )
     if (!loadedReq) { noAnswer('load-requirements'); return stopNoAnswer('load-requirements') }
-    refine = loadedReq.refine
+    research = loadedReq.research
   }
-  assumptions = (refine.openQuestions || []).filter((q) => !q.blocksPlan)
+  assumptions = (research.openQuestions || []).filter((q) => !q.blocksPlan)
   if (startFrom === 'design') {
     const revisedDesign = await designStop()
     if (revisedDesign) return revisedDesign
     throw new Error(`feature-loop: startFrom: 'design' needs a run folder and requirements that name a contract surface`)
   }
  } else {
-  // ── Phase: Refine ──
-  phase('Refine')
-  refine = await agent(
+  // ── Phase: Research ──
+  phase('Research')
+  research = await agent(
     `You are refining requirements for a feature — objective research only, no implementation opinions yet.\n\n` +
     `Feature brief:\n${brief}\n\n` +
     (intentBlock
@@ -962,7 +1115,9 @@ if (startFrom === 'implement') {
     `empty if there are none.` +
     ` List in \`contractSurfaces\` every kind of contract this feature creates or changes: data-model ` +
     `(tables, columns, stored shapes), api (requests and responses), payload (network or event messages), ` +
-    `query (a query whose result shape or cost changes), algorithm, flow (a sequence or process across ` +
+    `query (a query whose result shape or cost changes), algorithm, workflow (the structure of a workflow ` +
+    `that a workflow engine or job orchestrator runs: its steps and their order, child workflows, the ` +
+    `messages it accepts, its timers, its retry and timeout rules), flow (a sequence or process across ` +
     `components), dependency (a new or changed dependency between modules, or on a library or service), ui ` +
     `(hooks, components, their properties). Leave it empty only when the change touches none of them.` +
     ` Define \`successCriteria\` — concrete happy / ` +
@@ -985,18 +1140,18 @@ if (startFrom === 'implement') {
         `\`dataSource\` rather than silently substituting something else.\n`
       : `Do not claim a check is possible locally without saying what it runs against.\n`) +
     CONTEXT_DISCIPLINE,
-    { label: 'refine', phase: 'Refine', schema: REFINE_SCHEMA, agentType: 'general-purpose', model: 'sonnet' }
+    { label: 'research', phase: 'Research', schema: RESEARCH_SCHEMA, agentType: 'general-purpose', model: 'sonnet' }
   )
-  if (!refine) { noAnswer('refine'); return stopNoAnswer('refine') }
+  if (!research) { noAnswer('research'); return stopNoAnswer('research') }
   // Only a question whose answers lead to different plans stops the run. The rest become assumptions.
-  const blockingQuestions = (refine.openQuestions || []).filter((q) => q.blocksPlan)
-  assumptions = (refine.openQuestions || []).filter((q) => !q.blocksPlan)
+  const blockingQuestions = (research.openQuestions || []).filter((q) => q.blocksPlan)
+  assumptions = (research.openQuestions || []).filter((q) => !q.blocksPlan)
   if (blockingQuestions.length) {
-    log(`Refine has ${blockingQuestions.length} question(s) that change the plan — stopping for the user`)
+    log(`Research has ${blockingQuestions.length} question(s) that change the plan — stopping for the user`)
     return { outcome: 'needs-clarification', openQuestions: blockingQuestions, assumptions,
-      requirements: refine.requirements, requirementsPath: reqPath }
+      requirements: research.requirements, requirementsPath: reqPath }
   }
-  log(`requirements resolved; ${refine.successCriteria.length} success criteria` +
+  log(`requirements resolved; ${research.successCriteria.length} success criteria` +
     (assumptions.length ? `; ${assumptions.length} assumption(s) carried to the plan gate` : ``))
 
   const designStopped = await designStop()
@@ -1004,15 +1159,15 @@ if (startFrom === 'implement') {
  }
 
   // ── Phase: Plan (strongest model) ──
-  // The criteria check rides alongside the Architect rather than gating it: both read only Refine's
+  // The criteria check rides alongside the Architect rather than gating it: both read only Research's
   // output, so running them concurrently costs no wall clock in the common case where the criteria are
   // fine — and the user is waiting through this phase.
   phase('Plan')
   const planned = await parallel([
     () => withFallback(
     `You are the Architect. Produce a handoff-ready implementation plan for another engineer to execute.\n\n` +
-    `Requirements:\n${refine.requirements}\n\n` +
-    `Success criteria:\n${JSON.stringify(refine.successCriteria, null, 2)}\n\n` +
+    `Requirements:\n${research.requirements}\n\n` +
+    `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
     assumptionsBlock() +
     designBlock() +
     commentsBlock(planFilePath, 'plan') +
@@ -1030,7 +1185,7 @@ if (startFrom === 'implement') {
     `nothing fits, say so explicitly and why ("nothing existing handles X because …"). An empty answer is not ` +
     `an option: a duplicate you fail to notice here is one nobody notices, and it ships as a second copy that ` +
     `drifts from the first.\n\n` +
-    CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + PLAN_SIZE_RULE,
+    CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + planReviewRule() + `\n\n` + PLAN_SIZE_RULE,
     { label: 'plan', phase: 'Plan', schema: PLAN_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
     ),
     () => agent(
@@ -1050,9 +1205,9 @@ if (startFrom === 'implement') {
       `Do NOT report criteria that are merely hard, vague, or that you would have worded differently — ` +
       `only ones that are impossible, self-contradictory, or uncheckable. Return an empty list if the ` +
       `criteria are sound; that is the expected outcome and there is no credit for finding something.\n\n` +
-      `Requirements:\n${refine.requirements}\n\n` +
-      `Success criteria:\n${JSON.stringify(refine.successCriteria, null, 2)}\n\n` +
-      `Verify method:\n${JSON.stringify(refine.verifyMethod, null, 2)}\n\n` + SO_WHAT_RULE + CONTEXT_DISCIPLINE,
+      `Requirements:\n${research.requirements}\n\n` +
+      `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
+      `Verify method:\n${JSON.stringify(research.verifyMethod, null, 2)}\n\n` + SO_WHAT_RULE + CONTEXT_DISCIPLINE,
       { label: 'check-criteria', phase: 'Plan', schema: CRITERIA_CHECK_SCHEMA,
         agentType: 'general-purpose', model: 'sonnet' }
     ),
@@ -1060,7 +1215,7 @@ if (startFrom === 'implement') {
   plan = planned[0]
   if (!planned[1]) noAnswer('check-criteria')
   criteriaIssues = ((planned[1] && planned[1].issues) || [])
-  if (!plan) return stopNoAnswer('plan', { requirements: refine.requirements })
+  if (!plan) return stopNoAnswer('plan', { requirements: research.requirements })
   if (!plan.steps || plan.steps.length === 0) throw new Error('Plan produced no steps')
 
   // A contradictory or impossible criterion poisons everything downstream, and only the user can settle
@@ -1071,7 +1226,7 @@ if (startFrom === 'implement') {
     log(`${blockingCriteria.length} success criterion/criteria cannot be satisfied — stopping for the user`)
     return {
       outcome: 'needs-clarification',
-      // Same shape as Refine's questions, so the user always gets a default to accept or change.
+      // Same shape as Research's questions, so the user always gets a default to accept or change.
       openQuestions: blockingCriteria.map((i) => ({
         question: `${i.kind === 'contradiction' ? 'Contradictory criteria' : 'Impossible target'} ` +
           `(${(i.criteria || []).join(', ')}): ${i.problem}`,
@@ -1082,7 +1237,7 @@ if (startFrom === 'implement') {
         blocksPlan: true,
       })),
       criteriaIssues,
-      requirements: refine.requirements,
+      requirements: research.requirements,
       requirementsPath: reqPath,
       planPath: planFilePath,
       outputTokens: (typeof budget !== 'undefined' && budget) ? budget.spent() : undefined,
@@ -1094,6 +1249,7 @@ if (startFrom === 'implement') {
   // that back many times over: every claim settled here is a claim that would otherwise be discovered
   // false hours later, in the dark, by an agent that has to improvise around it alone.
   let planRevisions = 0
+  let settled = []   // verdicts of an earlier check that a local correction left standing
   while (plan.claims && plan.claims.length) {
     const checked = await agent(
       `You are fact-checking an implementation plan BEFORE a human approves it and agents build from it ` +
@@ -1113,24 +1269,49 @@ if (startFrom === 'implement') {
         agentType: 'general-purpose', model: 'sonnet' }
     )
     if (!checked) { noAnswer(`verify-plan:${planRevisions + 1}`); break }
-    claimChecks = checked.results || []
+    claimChecks = settled.concat(checked.results || [])
     const refuted = claimChecks.filter((r) => r.verdict === 'refuted')
     const unverifiable = claimChecks.filter((r) => r.verdict === 'unverifiable')
     log(`plan claims: ${claimChecks.length - refuted.length - unverifiable.length} verified, ` +
       `${refuted.length} refuted, ${unverifiable.length} unverifiable`)
     if (!refuted.length || planRevisions >= MAX_PLAN_REVISIONS) break
 
-    // A plan resting on a false premise is often wrong in its structure, not just in that one line —
-    // so this goes back to the Architect rather than being patched in place.
     planRevisions++
-    log(`${refuted.length} claim(s) refuted — revising the plan`)
+    log(`${refuted.length} claim(s) refuted — correcting the plan`)
+    const fix = await agent(
+      `Your plan rested on claims about the code that turned out to be FALSE. Correct it.\n\n` +
+      `Refuted claims, with what is actually true:\n${JSON.stringify(refuted, null, 2)}\n\n` +
+      `Previous plan:\n${JSON.stringify(buildPart(plan), null, 2)}\n\n` +
+      `Return ONLY what changes. In \`steps\`: each step that depended on a refuted claim, complete, with ` +
+      `its 1-based \`number\` in the previous plan. Every step you do not return stays exactly as it is. ` +
+      `In \`claims\`: the claims the corrected steps now rest on, in place of the refuted ones. Do not ` +
+      `repeat a claim that was verified.\n` +
+      `Set \`rewrite\` to true and return no steps when the correction is NOT local: a step has to be ` +
+      `added, removed or moved, the batches change, or \`summary\` or \`review\` would no longer say ` +
+      `what the plan does. The whole plan is then written again.\n\n` + designBlock() + CLAIMS_RULE,
+      { label: 'plan:corrected', phase: 'Plan', schema: PLAN_CORRECTION_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
+    )
+    const corrected = applyCorrection(plan, fix)
+    if (corrected) {
+      log(`${fix.steps.length} step(s) corrected in place — the rest of the plan is unchanged`)
+      // A refuted claim is gone with the step text that made it; its verdict does not go to the gate.
+      settled = claimChecks.filter((r) => r.verdict !== 'refuted')
+      claimChecks = settled
+      plan = corrected
+      continue
+    }
+
+    // A plan resting on a false premise is often wrong in its structure, not just in that one line —
+    // so when the correction is not local this goes back to the Architect for the whole plan.
+    log(`the correction is not local — writing the plan again`)
+    settled = []
     const revised = await withFallback(
       `Your plan rested on claims about the code that turned out to be FALSE. Revise it.\n\n` +
       `Refuted claims, with what is actually true:\n${JSON.stringify(refuted, null, 2)}\n\n` +
       `Previous plan:\n${JSON.stringify(plan, null, 2)}\n\n` +
       `Rework every step that depended on a refuted claim — the fix is often structural, not a one-line ` +
       `correction, so do not simply patch the wording. Leave steps that did not depend on them byte-identical. ` +
-      `Return the COMPLETE revised plan.\n\n` + designBlock() + CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + PLAN_SIZE_RULE,
+      `Return the COMPLETE revised plan, and bring \`review\` in line with it.\n\n` + designBlock() + CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + planReviewRule() + `\n\n` + PLAN_SIZE_RULE,
       { label: 'plan:revised', phase: 'Plan', schema: PLAN_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
     )
     if (!revised || !revised.steps || !revised.steps.length) break
@@ -1152,7 +1333,7 @@ if (startFrom === 'implement') {
       `what the \`contract\` says, what the \`plan\` says, and the consequence in \`soWhat\`.\n` +
       `Do NOT report wording differences, or detail the plan adds that the contract does not cover. An ` +
       `empty list is the expected answer.\n\n` +
-      `Plan:\n${JSON.stringify(plan, null, 2)}\n\n` + SO_WHAT_RULE + CONTEXT_DISCIPLINE,
+      `Plan:\n${JSON.stringify(buildPart(plan), null, 2)}\n\n` + SO_WHAT_RULE + CONTEXT_DISCIPLINE,
       { label: 'check-contract', phase: 'Plan', schema: CONTRACT_CHECK_SCHEMA, agentType: 'general-purpose', model: 'sonnet' }
     )
     if (!contract) noAnswer('check-contract')
@@ -1160,7 +1341,7 @@ if (startFrom === 'implement') {
     if (contractDifferences.length) log(`${contractDifferences.length} difference(s) between the plan and the approved contract — reported at the gate`)
   }
 
-  const planChars = JSON.stringify(plan).length
+  const planChars = JSON.stringify(buildPart(plan)).length
   if (planChars > PLAN_CHAR_BUDGET) log(`plan is ${planChars} characters, over the ${PLAN_CHAR_BUDGET} budget — reported at the gate`)
 
   // Fallback only (see `persist` in the args note): one cheap agent copies both results to disk.
@@ -1169,7 +1350,7 @@ if (startFrom === 'implement') {
       `Write these two JSON documents to disk EXACTLY as given — same keys, same values, nothing added, ` +
       `nothing reworded, nothing left out. Create the folder if it is missing. Then read each file back ` +
       `and confirm it parses as JSON.\n\n` +
-      `1) ${reqPath}\n${JSON.stringify(refine)}\n\n2) ${planFilePath}\n${JSON.stringify(plan)}`,
+      `1) ${reqPath}\n${JSON.stringify(research)}\n\n2) ${planFilePath}\n${JSON.stringify(plan)}`,
       { label: 'persist-artifacts', phase: 'Plan', agentType: 'general-purpose', model: 'sonnet', schema: PERSIST_SCHEMA }
     )
     if (!persisted) noAnswer('persist-artifacts')
@@ -1184,7 +1365,7 @@ if (startFrom === 'implement') {
     // What research left open, with the answer the plan was built on. The user may change one here.
     assumptions,
     // What the live check depends on. The user approves it now; the build call prepares it first.
-    liveCheck: { mode: liveMode(refine), needs: (refine.verifyMethod && refine.verifyMethod.needs) || [] },
+    liveCheck: { mode: liveMode(research), needs: (research.verifyMethod && research.verifyMethod.needs) || [] },
     planSize: { chars: planChars, budget: PLAN_CHAR_BUDGET, over: planChars > PLAN_CHAR_BUDGET },
     // Where the plan departs from the approved design contract (empty when there is no contract).
     contractDifferences,
@@ -1197,7 +1378,7 @@ if (startFrom === 'implement') {
     criteriaIssues,   // survivors are `unverifiable` only — blocking kinds returned above
     planRevised: planRevisions > 0,
     agentFailures,    // checks that got no answer: their silence is not a pass
-    dataSource: (refine.verifyMethod && refine.verifyMethod.dataSource) || null,
+    dataSource: (research.verifyMethod && research.verifyMethod.dataSource) || null,
     requirementsPath: reqPath,
     planPath: planFilePath,
     outputTokens: (typeof budget !== 'undefined' && budget) ? budget.spent() : undefined,
@@ -1334,7 +1515,7 @@ let environmentIssues = []    // the environment failed, not the code — no fix
 let ranLive = false           // some Verify exercised the running feature itself, not only its tests
 // A batch that is not the last one builds part of a feature, and part of a feature often cannot be
 // exercised live. The live check is owed once, by the batch that completes the plan.
-const liveRequired = liveMode(refine) === 'required' && lastBatch
+const liveRequired = liveMode(research) === 'required' && lastBatch
 let reviewStale = false            // Verify applied fixes after Review read the tree
 // Rationale breadcrumb threaded forward so each fresh agent inherits the prior agent's key decisions
 // (its intent) WITHOUT inheriting its whole context — continuity of intent, not of tokens.
@@ -1347,7 +1528,7 @@ const notesBlock = () => carryNotes ? `\n\nPrior agent's notes/rationale (why ea
 // discovered by Verify at the end, when the only thing left to report is "could not prove it".
 // A failure here never stops the run: the build is still worth having, and the result says plainly
 // that it was not proven.
-const liveNeeds = (refine.verifyMethod && refine.verifyMethod.needs) || []
+const liveNeeds = (research.verifyMethod && research.verifyMethod.needs) || []
 const toPrepare = liveNeeds.filter((n) => n.status === 'prepare')
 let liveCheckPrep = null
 if (liveRequired && toPrepare.length) {
@@ -1405,7 +1586,7 @@ while (iteration < MAX_ITERATIONS) {
       // CRAFT_RULE is deliberately NOT repeated here: this call runs as `masterdevs:engineer`, whose
       // definition states the same three standards in more depth. It stays in the Plan prompt because
       // the Architect has no equivalent section.
-      `Requirements:\n${refine.requirements}\n\n` + designBlock() + planBlock + forwardBlock
+      `Requirements:\n${research.requirements}\n\n` + designBlock() + planBlock + forwardBlock
     : `Apply ONLY these approved revisions to the existing implementation in the current worktree, then report ` +
       `changed files. Keep tests green. Stay in scope.` +
       (rework && iteration === 1 ? ` They are the user's comments from reviewing this work: do what each ` +
@@ -1413,7 +1594,7 @@ while (iteration < MAX_ITERATIONS) {
       `\n\nRevisions:\n${revisions.map((r) => `- ${r}`).join('\n')}\n\n` +
       `(Plan context)\n${planBlock}` + notesBlock()
   // No CONTEXT_DISCIPLINE here — engineer.md opens with the same rule. It stays on the general-purpose
-  // calls (Refine, Verify, the checks), which have no agent definition to carry it.
+  // calls (Research, Verify, the checks), which have no agent definition to carry it.
   const implFull = implPrompt + CHANGE_RECORD_RULE + TEST_SCOPE_RULE + CHANNELS + (firstBuild()
     ? progressRule(`implement:${iteration}`, 'step', batchSteps.map((st) => st.title))
     : progressRule(`implement:${iteration}`, 'fix', revisions))
@@ -1517,8 +1698,8 @@ while (iteration < MAX_ITERATIONS) {
     `${attempt > 0 && fixed && fixed.length ? fixScope(fixed) : verifyScope} ` +
     `Do NOT run any risky/destructive step; list those under needsApprovalFor instead.` +
     SHARED_STATE_RULE + `\n` + verifyMemory + SUITE_GATE_RULE + `\n` +
-    `Success criteria:\n${JSON.stringify(refine.successCriteria, null, 2)}\n\n` +
-    `Verify method:\n${JSON.stringify(refine.verifyMethod, null, 2)}\n\n` +
+    `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
+    `Verify method:\n${JSON.stringify(research.verifyMethod, null, 2)}\n\n` +
     liveNeedsBlock +
     (lastBatch ? `` :
       `This is ${batchName}: only part of the feature is built. A criterion that only a LATER batch can ` +
@@ -1553,7 +1734,7 @@ while (iteration < MAX_ITERATIONS) {
     const out = await agent(
       `Review ONLY the new/changed code for this feature — security, performance, design/modularity, and ` +
       `correctness. ${reviewScope}\n` +
-      `Requirements (context — and the vocabulary to write \`soWhat\` in):\n${refine.requirements}\n` +
+      `Requirements (context — and the vocabulary to write \`soWhat\` in):\n${research.requirements}\n` +
       (hasDesign() ? `The user approved a design contract for this feature: ${designPath}. Code that ` +
         `builds a different shape, flow or component state than the contract says is a finding.\n` : ``) +
       // The tool has already measured every changed function, so the reviewer's reading time goes to
@@ -1637,7 +1818,7 @@ while (iteration < MAX_ITERATIONS) {
     `Findings:\n${JSON.stringify(lastFindings, null, 2)}\n\n` +
     `Verify passed: ${verify ? verifyPassed : 'unknown — verification got no answer, which is not a failure'}. ` +
     `Iteration ${iteration}/${MAX_ITERATIONS}.\n` +
-    `Requirements + plan (to judge conflicts):\n${refine.requirements}\n${plan.summary}\n\n` +
+    `Requirements + plan (to judge conflicts):\n${research.requirements}\n${plan.summary}\n\n` +
     `Partition the findings into FOUR buckets:\n` +
     `- \`mustFix\` — revisions that come from a critical/high finding or a verify failure. ONLY these justify ` +
     `another full round; be strict, and leave this empty if nothing rises to that bar.\n` +
@@ -1720,7 +1901,7 @@ if (verifyPassed && (polishApplied.length || polishTouchedTree)) {
     `suite alone is the answer.\n\n` +
     `Changes since the last full verification:\n` +
     `${(polishApplied.length ? polishApplied : ['partial polish edits — the polish agent blocked midway']).map((r) => `- ${r}`).join('\n')}\n\n` +
-    `Success criteria:\n${JSON.stringify(refine.successCriteria, null, 2)}\n\n` +
+    `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
     `Changed files: ${changedFiles.join(', ')}` + CONTEXT_DISCIPLINE,
     { label: 'verify:final', phase: 'Polish', agentType: 'general-purpose', model: 'sonnet', schema: VERIFY_SCHEMA }
   )
@@ -1745,7 +1926,7 @@ if (reviewStale && verifyPassed && !conflicts.length) {
     `${polishApplied.length ? `, plus a batch of low-risk polish edits` : ``}. Review ONLY what changed after ` +
     `that review — use \`git diff\` to isolate it — across security, performance, design, and correctness. Do ` +
     `not re-review the rest of the feature. Return findings.\n\n` +
-    `Requirements (context):\n${refine.requirements}`,
+    `Requirements (context):\n${research.requirements}`,
     { label: 'review:post-fix', phase: 'Polish', agentType: 'masterdevs:reviewer', model: 'opus', schema: FINDINGS_SCHEMA }
   )
   if (!staleReview) noAnswer('review:post-fix')

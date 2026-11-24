@@ -5,7 +5,7 @@ description: "Build a feature through the full MasterDevs loop: settle intent, p
 
 # MasterDevs feature
 
-Run the full feature loop in the current worktree. The user reads three documents, each on one review page in the same format: the design contract (only when the feature changes a table, an API, a message, a query, an algorithm, a flow, a dependency or a UI surface), the plan, and the change review of each built batch. The approval gate is deliberate: settle every human-answerable decision before implementation, then run unattended unless the approved plan becomes impossible or conflicts with the requested scope.
+Run the full feature loop in the current worktree. The user decides on three documents: the design contract (only when the feature changes a table, an API, a message, a query, an algorithm, the structure of a workflow, a flow, a dependency or a UI surface), the plan, and the change review of each built batch. Each one starts as a short summary in the chat; the user proceeds from it, or asks for the page, which is a new tab in the one review document of the worktree. The approval gate is deliberate: settle every human-answerable decision before implementation, then run unattended unless the approved plan becomes impossible or conflicts with the requested scope.
 
 Read [references/feature-loop.md](references/feature-loop.md) completely before taking action. Resolve all paths relative to this skill directory; do not assume Claude plugin environment variables exist.
 

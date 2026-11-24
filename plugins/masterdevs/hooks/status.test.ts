@@ -145,7 +145,8 @@ describe('session isolation', () => {
     expect(w.reads.every((p) => p.includes(`/${SID}/`))).toBe(true)
     const text = (await paneText($)).join('\n')
     expect(text).toContain('finished — verification passed')
-    expect(text).not.toContain('implement:1')
+    // The other session's run is still running; a running run draws an ETA line.
+    expect(text).not.toContain('ETA')
   })
 
   test('the transcript path Claude reports binds the session exactly, without a search', async ($, on) => {
@@ -155,11 +156,10 @@ describe('session isolation', () => {
       [`${PROJECT}/${OTHER}/workflows/wf_o.json`]: { text: record({ runId: 'theirs', agents: [engineer] }) },
     }
     const w = world(on, { files })
-    on('classic.SessionStart', () => ({}))
-    await $.classic.SessionStart({ source: 'startup', session_id: SID, transcript_path: `${elsewhere}/${SID}.jsonl` } as any)
+    on('session.info', () => ({ value: { transcriptPath: `${elsewhere}/${SID}.jsonl` } }))
     await start($)
     await w.clock.settle()
-    expect((await paneText($)).join('\n')).toContain('implement:1')
+    expect((await paneText($)).join('\n')).toContain('Implement · ')
     expect(w.lists.some((p) => p.endsWith('/projects'))).toBe(false)
     expect(w.reads.every((p) => p.includes(`/${SID}/`))).toBe(true)
   })
@@ -177,15 +177,15 @@ describe('session isolation', () => {
     const w = world(on, { files })
     await start($)
     await w.clock.settle()
-    expect((await paneText($)).join('\n')).toContain('implement:1')
+    expect((await paneText($)).join('\n')).toContain('Implement · ')
     await $.session.end({ reason: 'clear', sessionId: SID, resume: {} } as any)
-    expect((await paneText($)).join('\n')).not.toContain('implement:1')
+    expect((await paneText($)).join('\n')).not.toContain('Implement')
     w.switchTo(OTHER)
-    files[`${PROJECT}/${OTHER}/workflows/wf_b.json`] = { text: record({ runId: 'r2', agents: [{ ...engineer, label: 'refactor:1', agentId: 'a-ref' }] }) }
+    files[`${PROJECT}/${OTHER}/workflows/wf_b.json`] = { text: record({ runId: 'r2', agents: [{ ...engineer, label: 'verify:1.0', phaseTitle: 'Verify', agentId: 'a-ver' }] }) }
     await w.clock.advance(5_000)
     const text = (await paneText($)).join('\n')
-    expect(text).toContain('refactor:1')
-    expect(text).not.toContain('implement:1')
+    expect(text).toContain('Verify · ')
+    expect(text).not.toContain('Implement')
     expect(w.asked.commands.length).toBe(2)
     expect(w.asked.opens.length).toBe(2)
   })
@@ -195,11 +195,11 @@ describe('session isolation', () => {
     const w = world(on, { files })
     await start($)
     await w.clock.settle()
-    expect((await paneText($)).join('\n')).toContain('implement:1')
+    expect((await paneText($)).join('\n')).toContain('Implement · ')
     w.switchTo(OTHER)
     await w.clock.advance(5_000)
     const text = (await paneText($)).join('\n')
-    expect(text).not.toContain('implement:1')
+    expect(text).not.toContain('Implement')
     expect(text).toContain('no run in this session')
   })
 })
@@ -208,7 +208,7 @@ describe('a run still going (only its journal exists)', () => {
   const live = `${PROJECT}/${SID}/subagents/workflows/wf_b0327ff2-139`
   const journal = [
     { type: 'launched' },
-    { type: 'started', key: 'k1', agentId: 'a-ref', label: 'refine', phase: 'Refine' },
+    { type: 'started', key: 'k1', agentId: 'a-ref', label: 'research', phase: 'Research' },
     { type: 'result', key: 'k1', agentId: 'a-ref', result: { requirements: 'r' } },
     { type: 'started', key: 'k2', agentId: 'a-plan', label: 'plan', phase: 'Plan' },
   ].map((e) => JSON.stringify(e)).join('\n') + '\n'
@@ -226,8 +226,9 @@ describe('a run still going (only its journal exists)', () => {
     await w.clock.settle()
     expect(w.asked.opens.length).toBe(1)
     const text = (await paneText($, 80)).join('\n')
-    expect(text).toContain('MasterDevs · Plan · running')
-    expect(text).toContain('ARCHITECT · plan')
+    expect(text).toContain('Plan · 1m 30s')
+    // One live agent is the phase: it gets no line of its own.
+    expect(text).not.toContain('ARCHITECT')
   })
 
   test('a resumed run opens the pane, though the failed first attempt left a final record', async ($, on) => {
@@ -237,13 +238,13 @@ describe('a run still going (only its journal exists)', () => {
     await w.clock.settle()
     expect(w.asked.opens.length).toBe(1)
     const text = (await paneText($, 80)).join('\n')
-    expect(text).toContain('MasterDevs · Plan · running')
+    expect(text).toContain('Plan · 1m 30s')
     expect(text).not.toContain('failed')
   })
 
   test('the Workflow tool’s launch result marks the run as masterdevs exactly', async ($, on) => {
     const odd = files()
-    odd[`${live}/journal.jsonl`] = { text: journal.replace('"refine"', '"warm-up"'), mtimeMs: T0 - 1_000 }
+    odd[`${live}/journal.jsonl`] = { text: journal.replace('"research"', '"warm-up"'), mtimeMs: T0 - 1_000 }
     const w = world(on, { files: odd })
     on('tool.call', () => ({ result: { status: 'async_launched', workflowName: 'masterdevs-feature-loop', runId: 'wf_b0327ff2-139' }, text: 'launched' }))
     await start($)
@@ -326,7 +327,7 @@ describe('pane lifecycle', () => {
     await w.clock.settle()
     const band = await $.ui.mount({ plugin: 'masterdevs', surface: 'terminal', component: 'AbovePrompt',
       props: { hasSurvey: false, isWorking: true, maxRows: 3, bodyColumns: 80, scroll: { offset: 0, bodyRows: 3 }, view: {} } })
-    expect((await band.find({ type: 'Button', key: 'masterdevs-toggle' }))?.text).toBe('MasterDevs · Implement · running')
+    expect((await band.find({ type: 'Button', key: 'masterdevs-toggle' }))?.text).toBe('MasterDevs · Implement')
     expect((await band.find({ type: 'Text', text: 'other band' }))).toBeDefined()
     const out = await $.command.run({ command: 'masterdevs-status', args: '' })
     expect(JSON.stringify(out)).toContain('opened')
@@ -365,7 +366,7 @@ describe('pane lifecycle', () => {
     expect(w.reads.length).toBe(reads + 1)
   })
 
-  test('the button hides and shows the pane, naming no phase while hidden', async ($, on) => {
+  test('the button hides and shows the pane, and names the phase only when the pane cannot', async ($, on) => {
     const files: Files = { [`${PROJECT}/${SID}/workflows/wf_a.json`]: { text: record({ runId: 'r1', agents: [engineer] }) } }
     const w = world(on, { files })
     otherBand(on)
@@ -373,12 +374,100 @@ describe('pane lifecycle', () => {
     await w.clock.settle()
     const mount = () => $.ui.mount({ plugin: 'masterdevs', surface: 'terminal', component: 'AbovePrompt',
       props: { hasSurvey: false, isWorking: true, maxRows: 3, bodyColumns: 80, scroll: { offset: 0, bodyRows: 3 }, view: {} } })
-    await (await mount()).press({ key: 'masterdevs-toggle' })
+    // The pane is drawn and names the phase itself, so the button does not repeat it.
+    const shown = await mount()
+    expect((await shown.find({ type: 'Button', key: 'masterdevs-toggle' }))?.text).toBe('MasterDevs')
+    await shown.press({ key: 'masterdevs-toggle' })
     expect(w.asked.closes.length).toBe(1)
     const hidden = await mount()
     expect((await hidden.find({ type: 'Button', key: 'masterdevs-toggle' }))?.text).toBe('MasterDevs')
     await hidden.press({ key: 'masterdevs-toggle' })
     expect(w.asked.opens.length).toBe(2)
+  })
+})
+
+describe('the review link', () => {
+  const RUN = '/data/runs/r1'
+  const URL = 'https://claude.ai/artifact/AbC123_x-9'
+  const waiting: Files = { [`${PROJECT}/${SID}/workflows/wf_a.json`]: { text: record({ runId: 'r1', status: 'completed', outcome: 'awaiting-plan-approval', durationMs: 5 }) } }
+  const mount = ($: any) => $.ui.mount({ plugin: 'masterdevs', surface: 'terminal', component: 'AbovePrompt',
+    props: { hasSurvey: false, isWorking: false, maxRows: 3, bodyColumns: 100, scroll: { offset: 0, bodyRows: 3 }, view: {} } })
+  const link = async ($: any) => (await (await mount($)).find({ type: 'Link' })) as any
+  const published = (url = URL) => ({ result: { url, version: '1' }, text: `Published /x at ${url} (Version 1)` })
+
+  test('publishing a review page puts its link beside the button; a newer page replaces it', async ($, on) => {
+    const w = world(on, { files: waiting })
+    on('tool.call', (_$: any, e: any) => (e.tool === 'Artifact' ? published(e.file_path.includes('design') ? `${URL}d` : URL) : { result: 'ok', text: 'ok' }))
+    await start($)
+    await w.clock.settle()
+    expect(await link($)).toBeUndefined()
+    await $.tool.call({ tool: 'Artifact', file_path: `${RUN}/review-design.html`, capabilities: { db: {} } } as any)
+    expect((await link($))?.props?.href).toBe(`${URL}d`)
+    expect((await link($))?.text).toBe('Review the design contract')
+    await $.tool.call({ tool: 'Artifact', file_path: `${RUN}/review-plan.html` } as any)
+    expect((await link($))?.text).toBe('Review the plan')
+    // The button is still there, and still the pane's switch.
+    expect((await (await mount($)).find({ type: 'Button', key: 'masterdevs-toggle' }))).toBeDefined()
+  })
+
+  test('only a published review page counts: no other page, no failed publish, no agent’s publish, no odd link', async ($, on) => {
+    const w = world(on, { files: waiting })
+    let answer: any = published()
+    on('tool.call', () => answer)
+    await start($)
+    await w.clock.settle()
+    await $.tool.call({ tool: 'Artifact', file_path: '/tmp/notes.html' } as any)
+    await $.tool.call({ tool: 'Artifact', action: 'read', file_path: `${RUN}/review-plan.html` } as any)
+    await $.tool.call({ tool: 'Artifact', file_path: `${RUN}/review-plan.html`, agentId: 'a-eng', tool_use_id: 'tu1' } as any)
+    answer = { result: { url: 'https://evil.example/artifact/x' }, text: 'see https://evil.example/artifact/x' }
+    await $.tool.call({ tool: 'Artifact', file_path: `${RUN}/review-plan.html` } as any)
+    answer = { ...published(), isError: true }
+    await $.tool.call({ tool: 'Artifact', file_path: `${RUN}/review-plan.html` } as any)
+    expect(await link($)).toBeUndefined()
+  })
+
+  test('answering the plan starts the loop again and the link goes; a batch link stays while the next batch builds', async ($, on) => {
+    const w = world(on, { files: waiting })
+    on('tool.call', (_$: any, e: any) => (e.tool === 'Artifact' ? published()
+      : { result: { status: 'async_launched', workflowName: 'masterdevs-feature-loop', runId: 'wf_next' }, text: 'launched' }))
+    await start($)
+    await w.clock.settle()
+    await $.tool.call({ tool: 'Artifact', file_path: `${RUN}/review-plan.html` } as any)
+    expect((await link($))?.text).toBe('Review the plan')
+    await $.tool.call({ tool: 'Workflow', scriptPath: '/x/feature-loop.js' } as any)
+    expect(await link($)).toBeUndefined()
+    await $.tool.call({ tool: 'Artifact', file_path: `${RUN}/review-changes-b2.html` } as any)
+    expect((await link($))?.text).toBe('Review batch 2')
+    await $.tool.call({ tool: 'Workflow', scriptPath: '/x/feature-loop.js' } as any)
+    expect((await link($))?.text).toBe('Review batch 2')
+  })
+
+  test('the review document of the worktree gets one link, and the link stays while the loop runs again', async ($, on) => {
+    const w = world(on, { files: waiting })
+    on('tool.call', (_$: any, e: any) => (e.tool === 'Artifact' ? published()
+      : { result: { status: 'async_launched', workflowName: 'masterdevs-feature-loop', runId: 'wf_next' }, text: 'launched' }))
+    await start($)
+    await w.clock.settle()
+    // Only the document that review-page.mjs writes has this name, in a folder named review.
+    await $.tool.call({ tool: 'Artifact', file_path: '/tmp/review.html' } as any)
+    expect(await link($)).toBeUndefined()
+    await $.tool.call({ tool: 'Artifact', file_path: `${RUN}/../review/review.html` } as any)
+    expect((await link($))?.text).toBe('Open the review document')
+    expect((await link($))?.props?.href).toBe(URL)
+    await $.tool.call({ tool: 'Workflow', scriptPath: '/x/feature-loop.js' } as any)
+    expect((await link($))?.text).toBe('Open the review document')
+  })
+
+  test('a new session starts with no link', async ($, on) => {
+    const w = world(on, { files: { ...waiting, [`${PROJECT}/other/workflows/wf_b.json`]: { text: record({ runId: 'r2', agents: [engineer] }) } } })
+    on('tool.call', () => published())
+    await start($)
+    await w.clock.settle()
+    await $.tool.call({ tool: 'Artifact', file_path: `${RUN}/review-plan.html` } as any)
+    expect(await link($)).toBeDefined()
+    w.switchTo('other')
+    await w.clock.advance(5_000)
+    expect(await link($)).toBeUndefined()
   })
 })
 
@@ -406,7 +495,8 @@ describe('drawing', () => {
     expect(text).not.toContain('Reading code')
     expect(text).not.toContain('no activity observed yet')
     expect(text).not.toContain('secrets.env')
-    expect(lines[lines.length - 1].startsWith('ENGINEER · implement:1')).toBe(true)
+    expect(lines[0]).toBe('Implement · 2m 00s')
+    expect(lines.length).toBe(3)
     expect(text).toContain('ETA unknown — needs 3 timed past runs, has 0')
   })
 
@@ -432,7 +522,7 @@ describe('drawing', () => {
     files[path] = { text: '{"workflowName":"masterdevs-feature-loop","runId":"r1","sta', mtimeMs: 9 }
     await w.clock.advance(5_000)
     const text = (await paneText($, 120)).join('\n')
-    expect(text).toContain('implement:1')
+    expect(text).toContain('Implement · ')
     expect(text).toContain('last good read')
   })
 })
@@ -477,7 +567,7 @@ describe('waiting for the person', () => {
 })
 
 describe('plan steps', () => {
-  test('the build agent’s step marker shows which step of how many, in the headline and its section', async ($, on) => {
+  test('the build agent’s step marker shows which step of how many, once, under the headline', async ($, on) => {
     const w = world(on, { files: { [`${PROJECT}/${SID}/workflows/wf_a.json`]: { text: record({ runId: 'r1', agents: [engineer] }) } } })
     on('tool.call', () => ({ result: 'ok', text: 'ok' }))
     await start($)
@@ -486,8 +576,10 @@ describe('plan steps', () => {
       file_path: '/runs/r1/progress/implement-1-2.txt', content: 'Step 2 of 5: Add the shortcut listener\n' } as any)
     await w.clock.advance(5_000)
     const text = (await paneText($, 100)).join('\n')
-    expect(text).toContain('MasterDevs · Implement · step 2 of 5 · running')
-    expect(text).toContain('Step 2 of 5 · Add the shortcut listener')
+    const lines = text.split('\n')
+    expect(lines[0]).toBe('Implement · 2m 05s')
+    expect(lines[1]).toBe('Step 2 of 5 · Add the shortcut listener')
+    expect(text.match(/2 of 5/g)?.length).toBe(1)
     expect(text).not.toContain('Start step')
     expect(text).not.toContain('progress/implement')
   })
@@ -501,7 +593,7 @@ describe('tool observer', () => {
     expect((out as any).result).toBe('file body')
   })
 
-  test('an agent’s ordinary calls draw nothing: no caption, no time, just its header', async ($, on) => {
+  test('an agent’s ordinary calls draw nothing: no caption, no time, no line for the agent', async ($, on) => {
     const w = world(on, { files: { [`${PROJECT}/${SID}/workflows/wf_a.json`]: { text: record({ runId: 'r1', agents: [engineer] }) } } })
     on('tool.call', () => ({ result: 'ok', text: 'ok' }))
     await start($)
@@ -514,6 +606,7 @@ describe('tool observer', () => {
     expect(text).not.toContain('x.py')
     expect(text).not.toContain('Run unit tests')
     expect(/\d{1,2}:\d{2}:\d{2}/.test(text)).toBe(false)
-    expect(lines[lines.length - 1].startsWith('ENGINEER · implement:1')).toBe(true)
+    expect(lines[0]).toBe('Implement · 2m 05s')
+    expect(lines.length).toBe(3)
   })
 })

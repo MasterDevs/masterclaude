@@ -14,20 +14,25 @@ Every finding, escalation, and deferral carries a `soWhat`: one plain sentence a
 written by the agent that had the code open. **Lead with `soWhat`. Put `summary`, `file`, and `line` in
 a trailing clause or leave them out** — the user can ask.
 
-## Review stops — the page is the document
+## Review stops — the summary first, the page on request
 
 The feature loop stops for the user at the design contract, at the plan, and after each built batch.
-Each stop is one review page (`scripts/review-page.mjs`): an overview, the detail, a comment on any
-item, one action that sends the comments back. **Do not restate the page in chat.** Say only:
+Each stop starts in the session with the summary that `scripts/review-page.mjs --summary` prints:
+fewer than 300 words, what needs a decision, the recommended answer, and the answers the user can
+give (`review`, `proceed`, and at the plan stop `keep the design` when the plan differs from the
+agreed design). **Print that text as it is.** Do not rewrite it, and add only the lines the calling
+skill names.
 
-- the bottom line, in one or two sentences;
-- what the user must not skim past: an unverifiable or still-refuted claim, an assumption taken, a
-  live-check need that is missing, a difference between the plan and the approved contract, a
-  departure from the default performance, scale and security rules, the proposed batches;
-- where the page is, and how to send the answer.
+- `proceed` → continue. The stage is recorded as "Not reviewed" in the review document.
+- `review` → open the review document of the worktree. It has one tab for each thing that was up
+  for review, and the earlier tabs stay, read-only. Give the link and say that the page waits for
+  Send. **Do not restate the page in chat.**
+- **The page answer comes before words in chat.** While a page waits, read its answer first on every
+  turn, through `scripts/review-page.mjs --answer`. Start with the line it prints ("I have your
+  review: 2 comments, 1 decision."). An answer it refuses is an old one: do not act on it.
 
-Take only an explicit approval as approval. A run whose tests pass but whose running feature was
-never exercised is **not proven** — say it in those words, and never as "passed" or "done".
+Silence is not an answer. A run whose tests pass but whose running feature was never exercised is
+**not proven** — say it in those words, and never as "passed" or "done".
 
 ## Plan previews — one screen by default
 
@@ -103,8 +108,9 @@ Then one closing line of run stats.
 - **Don't narrate the process.** How many rounds ran, which agent found what, how the plan was revised —
   none of it changes a decision. One line in section 3 at most.
 - **Say which results are confirmed** (tests ran, here's the output) versus asserted.
-- **A change review page exists? Link it and stop explaining.** The page lists every change by
-  purpose, each departure from the plan, and every test; the chat report carries the decisions.
+- **A change review has a summary: start the report with it.** The report then adds only what the
+  summary does not carry. The page, when the user asks for it, lists every change by purpose, each
+  departure from the plan, and every test.
 
 ## The altitude test
 

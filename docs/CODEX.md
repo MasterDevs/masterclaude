@@ -25,7 +25,7 @@ The target must be a git repository. A clean feature branch gives the smoothest 
 Invoke skills explicitly so it is clear which adapter is under test:
 
 ```text
-$masterdevs-refine add rate limiting to the public API
+$masterdevs-research add rate limiting to the public API
 $masterdevs-plan add rate limiting to the public API
 $masterdevs-review review the current diff
 ```
@@ -54,15 +54,15 @@ For the full run:
 $masterdevs-feature add rate limiting to the public API
 ```
 
-MasterDevs interviews as needed, runs preflight, and — when the feature changes a table, an API, a message, a query, an algorithm, a flow, a dependency or a UI surface — stops first with the design contract. It then plans and fact-checks, and stops at the approval gate.
+MasterDevs interviews as needed, runs preflight, and — when the feature changes a table, an API, a message, a query, an algorithm, the structure of a workflow, a flow, a dependency or a UI surface — stops first with the design contract. It then plans and fact-checks, and stops at the approval gate.
 
-Each stop is one self-contained HTML page in the run directory: an overview, the detail, a comment box on every item. Codex cannot publish a page, so it opens the local file; press **Copy** on the page and paste the result into the chat. Approve or correct the plan. To resume explicitly in the same or a new Codex session rooted at that repository, use:
+Each stop starts in the chat with a summary of fewer than 300 words and a recommended answer: `proceed`, or `review`. On `review`, the document opens as a new tab in the one review document of the worktree, a self-contained HTML file kept beside the run directories: a diagram first, then what needs an answer, then the detail. The earlier tabs stay, read-only, with what you sent back on each. The page has no approve and no reject: you comment on any part or on any words you select, and you save a choice on each decision. Codex cannot publish a page, so it opens the local file; press **Copy** on the page and paste the result into the chat. A pasted answer comes before any other words in the same message, and an answer from an earlier tab is refused. An answer with nothing to change is the go-ahead; anything else is revised and shown again, with what each comment changed. When the plan differs from the design you agreed, the summary names each difference and a third answer, `keep the design`, corrects the plan to match. To resume explicitly in the same or a new Codex session rooted at that repository, use:
 
 ```text
 $masterdevs-feature continue with the approved plan
 ```
 
-After approval, mutating phases run serially. A large plan is built in the batches you approved: each batch is verified, committed, and shown on its own change review page, and the next batch starts while you read it. Independent verification and review work may run concurrently. The loop is capped at two implementation rounds, with at most two verification-fix attempts.
+After approval, mutating phases run serially. A large plan is built in the batches you approved: each batch is verified and committed, its summary is printed, and the next batch starts at once. Ask for the page of any batch while the build continues. Independent verification and review work may run concurrently. The loop is capped at two implementation rounds, with at most two verification-fix attempts.
 
 ## Inspect run state
 

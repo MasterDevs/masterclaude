@@ -25,7 +25,8 @@ import { fileURLToPath } from 'node:url'
 // Which agent labels carry each artifact. Retries and revisions come later in the journal than the
 // first attempt, so "last successful result in journal order" picks the newest good one.
 const LABELS = {
-  requirements: ['refine'],
+  // 'refine' is the label the Research step had before it was renamed: the record of an older run has it.
+  requirements: ['research', 'refine'],
   design: ['design', 'design (retry 1)', 'design:revised', 'design:revised (retry 1)'],
   plan: ['plan', 'plan (retry 1)', 'plan:revised', 'plan:revised (retry 1)'],
 }
@@ -113,7 +114,7 @@ export function changesFrom(result) {
 export function manifestFrom({ requirements, design, plan }, runDir) {
   const dir = path.resolve(runDir)
   const r = requirements || {}
-  const refine = {
+  const research = {
     requirements: r.requirements,
     successCriteria: r.successCriteria,
     verifyMethod: r.verifyMethod ?? null,
@@ -140,7 +141,7 @@ export function manifestFrom({ requirements, design, plan }, runDir) {
       batches: (Array.isArray(plan.batches) ? plan.batches : []).filter(isObj).map((b) => ({ title: b.title, steps: b.steps, why: b.why })),
     }
   }
-  return { refine, design: d, plan: p }
+  return { research, design: d, plan: p }
 }
 
 // ── filesystem parts ────────────────────────────────────────────────────────

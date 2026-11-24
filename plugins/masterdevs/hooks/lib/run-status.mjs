@@ -139,7 +139,7 @@ export function roleOf(label) {
   if (L.startsWith('implement') || L === 'polish') return 'ENGINEER'
   if (L.startsWith('refactor')) return 'REFACTORER'
   if (L.startsWith('iterate')) return 'TRIAGE'
-  if (L === 'refine') return 'REFINER'
+  if (L === 'research') return 'RESEARCHER'
   if (L === 'plan' || L === 'plan:revised' || L === 'design' || L === 'design:revised') return 'ARCHITECT'
   if (L === 'check-contract') return 'CONTRACT CHECK'
   if (L === 'prepare-live-check') return 'LIVE CHECK SETUP'
@@ -148,13 +148,22 @@ export function roleOf(label) {
   return 'AGENT'
 }
 
+// The first step was named Refine before it was named Research, and the record of an older run still
+// says so. Every view reads agents and phases through these two functions, so the old name is read as the
+// new one here and nowhere else.
+export const OLD_PHASE = 'Refine'
+const OLD_LABEL = 'refine'
+const named = (x) => (x.label === OLD_LABEL || x.phaseTitle === OLD_PHASE || x.title === OLD_PHASE
+  ? { ...x, ...(x.label === OLD_LABEL ? { label: 'research' } : {}), ...(x.phaseTitle === OLD_PHASE ? { phaseTitle: 'Research' } : {}), ...(x.title === OLD_PHASE ? { title: 'Research' } : {}) }
+  : x)
+
 export const agentsOf = (d) =>
   (Array.isArray(d?.workflowProgress) ? d.workflowProgress : [])
-    .filter((x) => x && x.type !== 'workflow_phase' && typeof x.label === 'string')
+    .filter((x) => x && x.type !== 'workflow_phase' && typeof x.label === 'string').map(named)
 
 export const phasesOf = (d) =>
   (Array.isArray(d?.workflowProgress) ? d.workflowProgress : [])
-    .filter((x) => x && x.type === 'workflow_phase' && typeof x.title === 'string')
+    .filter((x) => x && x.type === 'workflow_phase' && typeof x.title === 'string').map(named)
 
 // An agent is live only while BOTH it and its workflow say so.
 export const liveAgents = (d) => (isRunning(d) ? agentsOf(d).filter((a) => a.state === 'progress') : [])
@@ -225,7 +234,7 @@ export function headline(a) {
     if (must.length) return `another round for: ${short(must[0], 85)}`
     return dec ? `decided to ${clean(dec)}` : null
   }
-  if (L === 'refine') return short(str(p, 'requirements'), 105)
+  if (L === 'research') return short(str(p, 'requirements'), 105)
   if (L === 'plan' || L === 'plan:revised') return short(str(p, 'summary'), 105)
   if (L === 'check-criteria') {
     if (emptyArray(p, 'issues')) return 'success criteria check out'
@@ -244,10 +253,10 @@ export const DOING = {
 export const doing = (tool) => DOING[tool] || (tool ? `using ${clean(tool)}` : 'starting up')
 
 // ── what may come next ─────────────────────────────────────────────────────
-// The feature loop's shape: Refine → Plan → (you approve) → Implement → Refactor → Verify ∥ Review →
+// The feature loop's shape: Research → Plan → (you approve) → Implement → Refactor → Verify ∥ Review →
 // Iterate, repeated only while blocking findings remain, then Polish only if anything was deferred.
 // Possible, not promised: the stages carry no times (the pane's estimate lives in eta.mjs).
-const ORDER = ['Refine', 'Plan', 'Implement', 'Refactor', 'Verify', 'Review', 'Iterate', 'Polish']
+const ORDER = ['Research', 'Plan', 'Implement', 'Refactor', 'Verify', 'Review', 'Iterate', 'Polish']
 export function nextStages(d, phase) {
   const lc = lifecycle(d)
   if (lc.terminal) {
@@ -258,7 +267,7 @@ export function nextStages(d, phase) {
   }
   const at = ORDER.indexOf(phase)
   if (at === -1) return []
-  if (phase === 'Refine') return ['Plan', 'your approval']
+  if (phase === 'Research') return ['Plan', 'your approval']
   if (phase === 'Plan') return ['your approval']
   if (phase === 'Polish') return []
   const rest = []
