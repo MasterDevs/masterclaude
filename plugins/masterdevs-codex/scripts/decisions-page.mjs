@@ -81,6 +81,23 @@ export function payloadOf(decisions, answers, final, minutes) {
 // ── One decision ────────────────────────────────────────────────────────────
 
 const optionOf = (d, id) => arr(d.options).find((o) => o && o.id === id)
+
+// A diagram of the recommended answer shows under it; today's and other options' fold into the details.
+// `shows` is "current" or an option id; a diagram that names neither shows under the answer when the
+// recommended option has none, untagged.
+function diagramsOf(d) {
+  const of = (g) => (txt(g && g.shows) === 'current' ? 'current' : txt(g && g.shows) === txt(d.recommended) ? 'recommended'
+    : optionOf(d, txt(g && g.shows)) ? 'other' : 'unknown')
+  const gs = arr(d.diagrams).filter((g) => g && typeof g === 'object')
+  const draw = (g) => {
+    const k = of(g)
+    return diagramHtml(k === 'current' ? g : { ...g, shows: '', title: k === 'recommended' ? `Recommended: ${txt(g.title)}`
+      : k === 'other' ? `Option ${txt(g.shows)}: ${txt(g.title)}` : txt(g.title) })
+  }
+  const rec = gs.filter((g) => of(g) === 'recommended')
+  const shown = rec.length ? rec : gs.filter((g) => of(g) === 'unknown')
+  return { shown: shown.map(draw).join(''), folded: gs.filter((g) => !shown.includes(g)).map(draw).join('') }
+}
 const mdField = (name, v) => (txt(v).trim() ? `<div class="f"><h3>${esc(name)}</h3><div class="md">${markdown(v)}</div></div>` : '')
 
 function optionHtml(d, o) {
@@ -96,7 +113,7 @@ function details(d, e, i) {
   const history = e && arr(e.history).length ? list('History', arr(e.history).map((h) => [h.at, h.state || h.action, h.by, h.why || h.text || h.comment].filter(Boolean).join(' · '))) : ''
   return `<details class="more"><summary>Why, the options, and the evidence</summary><div class="inner">` +
     mdField('The problem', d.problem) + mdField('Why it matters', d.why) + mdField('What the code does today', d.existing) +
-    arr(d.diagrams).map(diagramHtml).join('') +
+    diagramsOf(d).folded +
     (txt(d.example).trim() ? `<div class="f"><h3>For example</h3><pre class="ex">${esc(d.example)}</pre></div>` : '') +
     (arr(d.options).length ? `<div class="f"><h3>Options</h3>${arr(d.options).map((o) => optionHtml(d, o)).join('')}</div>` : '') +
     mdField('What is still uncertain', d.uncertainty) + list('Evidence', d.evidence) + list('Constraints', d.constraints) +
@@ -116,6 +133,7 @@ function question(d, e, i, n) {
   return `<article class="card${d.class === 'required' ? ' req' : ''}" id="d-${esc(d.id)}" data-i="${i}">` +
     `<div class="head"><span class="num">${n}</span><div class="qa"><h2>${esc(d.question)}</h2>` +
     `<p class="rec"><span class="say">Recommended</span>${rec ? inline(rec.summary) : esc(d.recommended)}</p>${tags ? `<p>${tags}</p>` : ''}</div></div>` +
+    diagramsOf(d).shown +
     `<div class="act"><div class="btns"><button type="button" class="btn approve" aria-pressed="false">Approve</button>` +
     `<button type="button" class="btn change" aria-expanded="false">Change</button><span class="status muted"></span></div>` +
     `<div class="panel" hidden><fieldset><legend>Instead of the recommendation</legend>` +
@@ -131,7 +149,7 @@ function settled(d, e, i) {
   const rec = optionOf(d, d.recommended)
   const by = d.class === 'inherited' ? `Settled by the approved pattern ${esc(d.pattern)}` : 'For your information'
   return `<article class="card" id="d-${esc(d.id)}" data-i="${i}"><h2>${esc(d.question)}</h2>` +
-    `<p class="rec"><span class="say">${by}</span>${rec ? inline(rec.summary) : esc(d.recommended)}</p>${details(d, e, i)}</article>`
+    `<p class="rec"><span class="say">${by}</span>${rec ? inline(rec.summary) : esc(d.recommended)}</p>${diagramsOf(d).shown}${details(d, e, i)}</article>`
 }
 
 // ── The page ────────────────────────────────────────────────────────────────
@@ -150,7 +168,7 @@ export function renderPage(plan, decisions, state, st, { standalone = false } = 
       `${open.length - blocking === 1 ? 'The other question goes ahead with its recommendation unless you change it.'
         : open.length > blocking ? `The other ${open.length - blocking} go ahead with their recommendations unless you change them.` : ''}`
     : `<b>Nothing blocks the build.</b> ${open.length === 1 ? 'The question below goes' : `Each of the ${open.length} questions below goes`} ahead with its recommendation unless you change it.`
-  const steps = open.length ? `<ol><li>Read each question and its recommended answer. “Why, the options, and the evidence” opens the reasons and diagrams.</li>` +
+  const steps = open.length ? `<ol><li>Read each question, its recommended answer and its diagram. “Why, the options, and the evidence” opens the reasons and the other options.</li>` +
     `<li>Press <b>Approve</b>, or <b>Change</b> to choose another option or ask a question.</li>` +
     `<li>Press <b>${sendWord}</b>, then ${standalone ? 'paste them into the session' : 'tell the session “sent”'}.</li></ol>` : ''
   const problems = arr(st && st.contradictions).map((c) => `<li>${esc(c.why)}</li>`).join('')

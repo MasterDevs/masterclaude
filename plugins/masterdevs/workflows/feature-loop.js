@@ -716,10 +716,14 @@ const DECISIONS_RULE = decisionsOn
     `costly to undo and the evidence does not settle it; "recommended" when it helps to look; "inherited" when an ` +
     `approved pattern settles it (name it in \`pattern\`); "delegated" when any option inside the constraints is ` +
     `fine; "informational" otherwise. Each option is real — keep today's behavior as one when it is viable — with ` +
-    `the components it changes, benefits, disadvantages, how it fails, operation, compatibility and effort. ` +
+    `the components it changes, benefits, disadvantages, how it fails, operation, compatibility and effort. An ` +
+    `option's \`summary\` starts with what it does in plain words, as a teammate new to this code would say it, ` +
+    `and puts code names after, in backticks; use as many sentences as that takes. ` +
     `\`recommended\` is the option the steps are written on; never favor it without evidence. Give a concrete ` +
-    `\`example\` (a request, a row, a failure path) when it makes the trade-off clear. Draw \`diagrams\` for a ` +
-    `decision about structure or execution — today and each option worth drawing — with only the parts that ` +
+    `\`example\` (a request, a row, a failure path) when it makes the trade-off clear. Every decision that changes ` +
+    `how data or calls move, or how the code is laid out, gets \`diagrams\`: always the recommended option, and ` +
+    `today or another option when the difference is easier to see beside it. \`shows\` is "current" or the id ` +
+    `of the option drawn, nothing else. Draw only the parts that ` +
     `matter, each part's \`ref\` (file:symbol), and \`inferred\` on a part you did not read. \`dependsOn\` lists ` +
     `the decisions this one rests on; \`excludes\` on an option names a choice it cannot be built with. Keep ` +
     `each decision's id when you revise the plan; answer a reviewer's question in that decision's ` +

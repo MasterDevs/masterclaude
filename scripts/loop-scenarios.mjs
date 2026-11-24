@@ -1762,6 +1762,8 @@ scenarios.push(
       [/Never ask about a routine detail/.test(prompts.plan), 'routine details are not decisions'],
       [/keep today's behavior as one when it is viable/.test(prompts.plan), 'the status quo is an option'],
       [/`inferred` on a part you did not read/.test(prompts.plan), 'diagrams label what they infer'],
+      [/gets `diagrams`: always the recommended option/.test(prompts.plan), 'a decision about flow or layout always draws its recommendation'],
+      [/`summary` starts with what it does in plain words/.test(prompts.plan), 'an option says its effect before its code names'],
       [JSON.stringify(result.decisions) === JSON.stringify({ required: 1, inherited: 1 }), `got ${JSON.stringify(result.decisions)}`],
     ],
   },

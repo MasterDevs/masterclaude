@@ -575,8 +575,11 @@ try {
 
   scenario('decisions: the page is a checklist — what to do first, each question with its answer, foundations first, agent text inert', () => {
     const evil = '</script><img src=x onerror=alert(1)>'
-    const dir = decisionRun(decisionPlan({ D4: { ...DEC.D4, question: evil, recommended: '</script>A',
-      options: [opt('A', `no cache ${evil}`), opt('B', 'a read-through `cache`')] } },
+    const g = (title, shows) => ({ title, kind: 'flow', shows, nodes: [{ id: 'r', label: 'Report' }, { id: 'db', label: 'Orders table' }], edges: [{ from: 'r', to: 'db' }] })
+    const dir = decisionRun(decisionPlan({ D4: { ...DEC.D4, question: evil, recommended: 'A',
+      options: [opt('A', `no cache ${evil}`), opt('B', 'a read-through `cache`')],
+      diagrams: [g('Reports today', 'current'), g('With a cache', 'B'), g('No cache', 'A')] },
+    D5: { ...DEC.D5, diagrams: [g('Money', 'a sentence about money')] } },
     { summary: `**What changes.** Totals are stored.\n\n- one\n- two ${evil}\n1. first` }))
     decide(dir, 'sync')
     assert.equal(decide(dir, 'page').status, 0)
@@ -605,6 +608,17 @@ try {
     assert.ok(!/id="draft"|id="copy"|One at a time/.test(html), 'no second send button and no second navigation mode')
     assert.match(html, /<pre class="mermaid">erDiagram/)
     assert.match(html, /<pre class="mermaid">sequenceDiagram/)
+    // The recommended answer's diagram shows under it, before the buttons; today's folds into the details.
+    const card = (id) => html.slice(html.indexOf(`id="d-${id}"`), html.indexOf('</article>', html.indexOf(`id="d-${id}"`)))
+    const d1 = card('D1')
+    assert.ok(d1.indexOf('Recommended: Order totals') > d1.indexOf('class="rec"') && d1.indexOf('Recommended: Order totals') < d1.indexOf('class="btn approve"'),
+      'the recommended option is drawn under its answer, without a click')
+    const d4 = card('D4')
+    const folded = d4.indexOf('<details class="more">')
+    assert.ok(d4.indexOf('Reports today') > folded && d4.indexOf('Option B: With a cache') > folded, "today and another option fold into the details")
+    assert.ok(d4.indexOf('Recommended: No cache') < folded)
+    assert.ok(!/Option a sentence/.test(card('D5')) && card('D5').indexOf('Money') < card('D5').indexOf('<details class="more">'),
+      'a diagram that names no option is shown, untagged, when the recommendation has none')
     assert.match(html, /LineItem_inferred \{/, 'an inferred part is labelled in the diagram')
     assert.match(html, /<b>LineItem<\/b> <span class="tag">inferred<\/span>/, 'and in its parts list')
     assert.match(html, /<code>src\/orders\.js<\/code>/, 'a part names where it is in the code')

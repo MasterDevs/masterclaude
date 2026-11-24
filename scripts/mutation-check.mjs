@@ -315,6 +315,8 @@ const MUTATIONS = [
   ['a required decision nobody answered does not stop the build', " || (!d.state && d.class === 'required')", ""],
   ['the reviewer does not check the decisions', "PATTERNS_REVIEW_RULE + DECISIONS_REVIEW + STRUCTURE_REVIEW_RULE", "PATTERNS_REVIEW_RULE + STRUCTURE_REVIEW_RULE"],
   ['the build does not hear the decisions', "  (planDecisionList.length\n", "  (false\n"],
+  ['a decision about flow or layout may go undrawn', "gets \\`diagrams\\`: always the recommended option, and", "may get \\`diagrams\\`, and"],
+  ['an option may lead with its code names', "option's \\`summary\\` starts with what it does in plain words", "option's \\`summary\\` says what it does"],
   ['the plan gate does not count the decisions', "decisions: decisionsOn ? (plan.decisions || []).reduce(", "decisions: false ? (plan.decisions || []).reduce("],
   ['the structural review runs with the flag off', "const structureOn = !!(input.capabilities && input.capabilities.structure) && !!input.pluginRoot", "const structureOn = true"],
   ['the structural review runs without a plugin root to find the script', "input.capabilities.structure) && !!input.pluginRoot", "input.capabilities.structure)"],
@@ -736,6 +738,9 @@ const DECISIONS_PAGE_MUTATIONS = [
   ['the chosen option is not sent', "if (action === 'select') one.option = a.option", "void 0"],
   ['settled decisions are asked like the others', "const asks = (d) => !['inherited', 'informational'].includes(d.class)", "const asks = (d) => true"],
   ['the page does not say what blocks the build', "blocking ? `<b>${s(blocking, 'question needs', 'questions need')}", "false ? `<b>${s(blocking, 'question needs', 'questions need')}"],
+  ['the recommended diagram is folded away', "const shown = rec.length ? rec : gs.filter((g) => of(g) === 'unknown')", "const shown = []"],
+  ['a diagram that names no option is hidden', "const shown = rec.length ? rec : gs.filter((g) => of(g) === 'unknown')", "const shown = rec"],
+  ["another option's diagram is labelled as an unnamed one", ": optionOf(d, txt(g && g.shows)) ? 'other' : 'unknown')", ": 'unknown')"],
   ['the recommendation is shown by its id', "${rec ? inline(rec.summary) : esc(d.recommended)}</p>${tags", "${esc(d.recommended)}</p>${tags"],
   ['a standalone page offers a send it cannot do', "const sendWord = standalone ? 'Copy answers' : 'Send answers'", "const sendWord = 'Send answers'"],
 ]
