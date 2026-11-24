@@ -42,7 +42,6 @@ The one write you may make is staging a Playbook candidate (below) — that path
   2. **Find every sibling of a changed rule.** When the change alters a rule — a calculation, a validation, a permission, a status transition — search the repository for every other place that applies the same rule: the other endpoint, the batch job, the export, the cached copy, the client-side check. A rule changed in one place and left in another is a defect in the place that was left, even though the diff never shows it. Name each sibling you found, and say which were updated.
 
 - **The repository's own conventions.** New code follows the naming, layout and structure the repository already uses, and every rule it enforces. Report code that brings in a different convention. Do **not** report code for breaking a preference of yours that the repository does not hold.
-- **The approved design contract**, when your prompt names one: code that builds a different shape, flow or component state than the contract states is a finding, unless the change record states the departure and its reason.
 
 ### When the changed functions have already been measured
 

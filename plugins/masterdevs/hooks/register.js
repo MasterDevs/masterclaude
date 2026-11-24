@@ -4,8 +4,7 @@
 //   tool.call     notes the plan step a workflow agent marks with a Write to its progress file
 //   clock.every   every 5s: re-read this session's run record, fold the marks in, redraw
 //   Pane          draws the phase, the plan step, the ETA and what comes next, each said once
-//   AbovePrompt   a MasterDevs button once this session has a run, which shows or hides the pane, and
-//                 beside it a link to the newest review page that waits for the person
+//   AbovePrompt   a MasterDevs button once this session has a run, which shows or hides the pane
 //   /masterdevs-status   shows or hides the pane now, at any width, even mid-turn
 //
 // The pane opens by itself once per run, never taking the keyboard, and closes by itself once when the
@@ -17,7 +16,7 @@ import { read, update } from 'claude-code'
 import { selectRun, viewFor } from './lib/run-status.mjs'
 import { locateSessionDir, readSessionRuns } from './lib/run-source.mjs'
 import { addRuns, estimate, runSpans, scanPastRuns } from './lib/eta.mjs'
-import { progressOf, reviewLabel, reviewOf } from './lib/activity.mjs'
+import { progressOf } from './lib/activity.mjs'
 import { paneLines } from './lib/status-pane.mjs'
 
 const PANE = 'masterdevs-status'
@@ -41,7 +40,6 @@ const SESSION = { plugin: 'masterdevs', key: 'session' }
 const LAUNCHES = { plugin: 'masterdevs', key: 'launches' }
 const PROGRESS = { plugin: 'masterdevs', key: 'progress' }
 const AUTO_CLOSED = { plugin: 'masterdevs', key: 'autoClosed' }
-const REVIEW = { plugin: 'masterdevs', key: 'review' }
 
 const TONE = {
   title: { bold: true },
@@ -159,7 +157,6 @@ async function bind($, sessionId) {
   await $.state.set(LAUNCHES, [])
   await $.state.set(PROGRESS, {})
   await $.state.set(AUTO_CLOSED, null)
-  await $.state.set(REVIEW, null)
 }
 
 // A resumed run keeps its id, so the resume counts as a new run to open or close for.
@@ -302,22 +299,7 @@ export const register = (on) => {
     if (!agent && String(e.tool) === 'Workflow') {
       const result = await next(e)
       const record = result?.result
-      if (record?.workflowName === 'masterdevs-feature-loop' && typeof record.runId === 'string') {
-        launched.push(record.runId)
-        // The loop runs again only after the person answered the contract or the plan, so that page no
-        // longer waits for them. A built batch is different: the next batch starts while it is still read.
-        // The review document of the worktree stays too: it is the record of every review, not one page.
-        const waiting = await read($, REVIEW).catch(() => null)
-        if (waiting && (waiting.kind === 'design' || waiting.kind === 'plan')) await $.state.set(REVIEW, null).catch(() => {})
-      }
-      return result
-    }
-    // The main loop publishing a review page: keep its link, so the button always leads to the newest
-    // document that waits for the person.
-    if (!agent && String(e.tool) === 'Artifact') {
-      const result = await next(e)
-      const review = reviewOf(e.tool, e, result)
-      if (review) await $.state.set(REVIEW, review).catch(() => {})
+      if (record?.workflowName === 'masterdevs-feature-loop' && typeof record.runId === 'string') launched.push(record.runId)
       return result
     }
     if (!agent || !e.tool_use_id) return next(e)
@@ -351,13 +333,10 @@ export const register = (on) => {
     const where = (pane?.isShown && pane.isPlaced) || (await read($, DISMISSED))
       ? []
       : [view.model.phase || 'starting', ...(lc.terminal ? [lc.text] : [])]
-    const review = await read($, REVIEW)
-    const { Box, Button, Link } = $.ui.resolve(e)
+    const { Box, Button } = $.ui.resolve(e)
     const below = await next(e)
     return h(Box, { flexDirection: 'column' },
-      h(Box, { flexDirection: 'row', gap: 2 },
-        h(Button, { key: 'masterdevs-toggle', label: [TITLE, ...where].join(' · '), onPress: () => toggle($) }),
-        ...(review ? [h(Link, { href: review.url, label: reviewLabel(review) })] : [])),
+      h(Button, { key: 'masterdevs-toggle', label: [TITLE, ...where].join(' · '), onPress: () => toggle($) }),
       below)
   })
 }

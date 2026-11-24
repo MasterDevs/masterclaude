@@ -46,7 +46,7 @@ codex plugin add masterdevs@masterclaude-codex
 
 ## Tests
 
-Nine suites are local and model-free. **Run all of them before opening a PR.**
+Eight suites are local and model-free. **Run all of them before opening a PR.**
 
 ```bash
 node scripts/loop-scenarios.mjs      # control flow; -v prints agent sequences
@@ -55,7 +55,6 @@ node scripts/codex-state-scenarios.mjs # Codex state and shared-asset parity
 node scripts/gold-checks.mjs         # the gold lane: scope precedence, validation, staleness, seed merge, scrub patterns
 node scripts/run-status-scenarios.mjs    # the status pane's model of a run
 node scripts/run-artifacts-scenarios.mjs # each agent's result saved once, from the run record
-node scripts/review-page-scenarios.mjs   # the review document: the summary of a stop, the tabs, comments, the answer gate
 node scripts/hygiene-scenarios.mjs       # the repository-tools runner and its test guard
 node scripts/playbook-scenarios.mjs      # promotion, and bugs recorded after a run
 ```

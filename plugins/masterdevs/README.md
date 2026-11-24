@@ -11,12 +11,11 @@ brief
   → Interview    ── YOU ARE HERE ──────────────────────────────────
   → Preflight       a real conversation: hypothesis + confidence, one
   → Research        question at a time, restate with an explicit
-  → [ Design ]      "Out of scope" and "Verify on" line, explicit yes.
-  → Plan            Then: is this checkout fit to work in, what
-  → Fact-check      shapes will change, and does the plan's story
-  → [ approve ]     about the code actually hold?
+  → Plan            "Out of scope" and "Verify on" line, explicit yes.
+  → Fact-check      Then: is this checkout fit to work in, and does
+  → [ approve ]     the plan's story about the code actually hold?
   ─────────────────────────────────────────── run goes dark ───────
-  → Implement    build the plan (one batch at a time when it is large), tests alongside
+  → Implement    build the plan in one pass, tests alongside
   → Refactor     clean up what the implementation introduced; run the repository's own tools
   → Verify ∥ Review    run concurrently — both read-only
        Verify    exercise the success criteria; failures route back to a fix agent
@@ -33,15 +32,7 @@ Two checks run in that same window, because both catch things the run can't rais
 - **Fact-check** — the Architect states the facts about the code its plan depends on (`claims`), each with the check that settles it. Those are run before you see the plan. A refuted claim corrects only the steps that depend on it, and only the new claims are checked again; a correction that is not local rewrites the plan, once. **Unverifiable** claims surface at the gate, which is where "I'm assuming this and can't confirm it here" belongs. Measured on real runs, plans asserted three call sites where there were five, an attribute that only exists on IPv6, and four affected test files where there were roughly five hundred failing tests — all settleable by a grep.
 - **Criteria check** — can the success criteria be satisfied *at all*? It runs alongside the Architect, so it's free in wall clock. Two criteria that contradict, or a target correct code can never produce, **stop the run right there** and come back as a question. Verification is the most expensive phase in the system — 22% of an average run — and aimed at an impossible target it compounds: one real feature spent 5.8M tokens across two full loops on an acceptance number that *was* the bug being fixed, so nothing correct could ever match it.
 
-**Three documents, a summary first, one review document.** What you read is never a wall of chat text. Each stop starts in the session with a summary of fewer than 300 words: what the document does, what in it needs a decision, and a recommended answer. Say `proceed` to continue, or `review` to open the page. The page is a new tab in the one review document of the worktree. The earlier tabs stay, read-only, with what you sent back on each, so the document is also the history of what you reviewed and what you passed without a review. Each page opens with a diagram of the change. Next comes what needs your answer: one decision for each open question, with a concrete example, the choices, and a recommendation. The detail is folded below, so you open only what you want to read. There is no approve and no reject. You comment on any part or on any words you select, you save a choice on a decision, and one action sends it all back. Send with nothing to change is the go-ahead. Anything else is revised and shown again, with what each comment changed and links to the changed places. In Claude Code, the same press also tells the session: it starts in less than a minute, and says first that it has your review. The answer from the page comes before any words in chat, and an answer from an earlier tab is never acted on.
-
-- **The design contract** — only when the feature changes a table, an API, a message, a query, an algorithm, the structure of a workflow, a flow, a dependency or a UI surface. It states each changed shape in full, before and after, how time grows with data volume, and what happens on a failure or two requests at once. Performance, scale and security follow stated defaults; the page shows only the departures. It also records what was read to decide it, and the plan starts from those notes instead of finding the same files again. You approve it before the plan is written, and the plan is then checked against it.
-- **The plan** — the steps, the tests each step adds and what each protects, the assumptions taken, what the live check needs, and — for a large plan — the proposed batches. After an agreed design, the plan does not show the overview of the design again. It says that it agrees with the design and your comments, or it names each difference. A difference always stops for your answer: `review`, `proceed`, or `keep the design`, which corrects the plan to match.
-- **The change review** — what was built, grouped by purpose, with the reason for each change, each departure from the plan, the diff command behind it, and every test with a checkbox to exclude it.
-
-Each agent's result is saved once (`requirements.json`, `design.json`, `plan.json`, `changes.json`) and the pages are rendered from those files, so no agent spends time writing a second, readable copy.
-
-**Large plans are built in batches.** The Architect proposes the split, you approve it with the plan, and each batch is verified and committed on its own. When a batch is committed, its summary is printed and the next batch starts at once; ask for the page of any batch while the build continues. A comment either changes the batches still to come or reworks the one you reviewed — the run tells you which — and a comment marked *stop* halts the work in flight at once.
+Each agent's result is saved once (`requirements.json`, `plan.json`, `changes.json`), and the next step reads that file, so no agent spends time writing a second, readable copy. A hand edit to one of these files between calls wins.
 
 **"Passed" means proven.** A run reports `passed` only when the tests pass **and** the running feature was exercised. What the live check needs is settled at the plan gate and prepared before the build starts. Tests pass but nothing was exercised → the run says `not-proven`. A database that is down or a missing credential is reported as an environment problem and stops the run; it is not sent to an engineer as a code defect.
 
@@ -87,11 +78,11 @@ Routed per phase by what the phase actually demands:
 
 | Phase | Model | Why |
 |---|---|---|
-| Design contract, Plan | `fable` | the one phase that reads the whole repo with the design in view; every later phase inherits its calls |
+| Plan | `fable` | the one phase that reads the whole repo with the design in view; every later phase inherits its calls |
 | Implement, Review | `opus` | multi-file reasoning, adversarial judgment |
 | Research, Refactor, Verify, Iterate, Polish | `sonnet` | bounded, mechanical, or already-specified work |
 
-**When a model runs out of usage credits.** An agent that gets no answer from its model makes the run say so instead of crashing. If the design contract or the Plan gets no answer on `fable`, it is asked once more on `opus`. If a step the run cannot skip still gets no answer, the run stops and names that step; resume it later and the finished steps are reused. A check that never answered (a review, a verification) is listed in `agentFailures`, and the run cannot report `passed` while any are listed.
+**When a model runs out of usage credits.** An agent that gets no answer from its model makes the run say so instead of crashing. If the Plan gets no answer on `fable`, it is asked once more on `opus`. If a step the run cannot skip still gets no answer, the run stops and names that step; resume it later and the finished steps are reused. A check that never answered (a review, a verification) is listed in `agentFailures`, and the run cannot report `passed` while any are listed.
 
 When a step crosses a sensitivity tripwire — auth, crypto/secrets, payments, PII, access control, trust boundaries — the Architect flags it in the plan so the engineer and reviewer both treat it as must-not-break.
 
@@ -155,9 +146,8 @@ next: Refactor → Verify ∥ Review → Iterate → another round (only if bloc
 **Opening and closing**
 
 - Once this session has a run, a `MasterDevs` button sits above the prompt. Press it to show or hide the pane. The button adds the phase (`MasterDevs · Implement`) only when the pane cannot show it: on a narrow terminal, or after the run ended.
-- When the review document is published, a link to it sits beside the button: `Open the review document`, and it stays while the run continues. A page that an older run published on its own keeps its own link (`Review the design contract`, `Review the plan`, `Review batch 2` or `Review the changes`). A design or plan link of that kind goes when the run starts again; a batch link stays until a newer page replaces it. The link is known only for a page that this session published, so a local page (and Codex, which opens the local file) has no link: its path is in the chat.
 - Type `/masterdevs-status` to show or hide the pane at any time, even mid-turn.
-- When a run ends, the pane closes by itself: when the design contract or the plan is ready for your approval, when the run has questions for you, and when the build loop is done. The result is in the chat. Once you approve and the build starts, it opens again. Reopen it with the button or `/masterdevs-status`, and it stays open.
+- When a run ends, the pane closes by itself: when the plan is ready for your approval, when the run has questions for you, and when the build loop is done. The result is in the chat. Once you approve and the build starts, it opens again. Reopen it with the button or `/masterdevs-status`, and it stays open.
 - Close the pane yourself, with its close mark, the button, or `/masterdevs-status`, and it stays closed for the rest of this session. The button or `/masterdevs-status` opens it again.
 - On a narrow terminal (under 144 columns), Claude Code holds back a pane that opens by itself. The button or `/masterdevs-status` then shows it at once.
 
@@ -175,7 +165,6 @@ node scripts/run-report.mjs           # unplanned stops per feature, from real r
 node scripts/loop-scenarios.mjs       # control-flow regression test, free and instant
 node scripts/run-status-scenarios.mjs # status pane and status line model, free and instant
 node scripts/run-artifacts-scenarios.mjs  # saving each agent's result once, free and instant
-node scripts/review-page-scenarios.mjs    # the review page, free and instant
 node scripts/hygiene-scenarios.mjs        # the repository-tools runner, free and instant
 claude plugin test plugins/masterdevs # status pane inside an offline Claude Code host
 ```

@@ -50,7 +50,7 @@ brief
   → Fact-check       does the plan's story about the code hold?
   → [ you approve ]
   ──────────────────────────────── run goes dark ────────────
-  → Implement     build the plan, in reviewable batches when large
+  → Implement     build the plan in one pass, tests alongside
   → Refactor      clean up; run the repository's own tools
   → Verify ∥ Review   concurrently — both read-only
   → Iterate       another round ONLY for critical/high findings
@@ -59,7 +59,7 @@ brief
 
 Each phase runs in a **fresh context** seeded only by the previous phase's terse artifact, so no agent inherits another's token bloat.
 
-You decide on three documents: the **design contract** (only when the feature changes a table, an API, a message, a query, an algorithm, the structure of a workflow, a flow, a dependency or a UI surface), the **plan**, and the **change review** of each built batch. Each one starts as a summary of fewer than 300 words in the session, with a recommended answer: proceed, or review. When you ask for a review, the document opens as a new tab in the one review document of the worktree — a diagram first, one decision for each open question, the detail below, a comment on any part or on any words you select, and one action to send it all back (there is no approve or reject: nothing to change is the go-ahead). The earlier tabs stay, read-only, as the history of what you reviewed. A run reports `passed` only when the running feature was exercised; tests alone give `not-proven`.
+A run reports `passed` only when the running feature was exercised; tests alone give `not-proven`.
 
 ## Commands
 

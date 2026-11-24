@@ -10,8 +10,8 @@
 // run — model output. Claude Code already records every agent's full result in the run's journal
 // (layout documented in hooks/lib/run-source.mjs), so copying from there costs no model time at all.
 //
-// The files written follow the run artifact contract (requirements.json, design.json, plan.json,
-// gate.json, changes[-b<n>].json). A person may hand-edit them between calls, so extraction only ever
+// The files written follow the run artifact contract (requirements.json, plan.json, gate.json,
+// changes.json). A person may hand-edit them between calls, so extraction only ever
 // writes what THIS journal produced and never removes or blanks anything else.
 //
 // Output is one line of JSON on stdout. Problems are one plain line on stderr — never a stack trace,
@@ -27,17 +27,15 @@ import { fileURLToPath } from 'node:url'
 const LABELS = {
   // 'refine' is the label the Research step had before it was renamed: the record of an older run has it.
   requirements: ['research', 'refine'],
-  design: ['design', 'design (retry 1)', 'design:revised', 'design:revised (retry 1)'],
   plan: ['plan', 'plan (retry 1)', 'plan:revised', 'plan:revised (retry 1)'],
 }
 const ARTIFACTS = Object.keys(LABELS)
 
 // The fields a build call's result shares with changes.json. Anything else the workflow returns
-// (debug data, previews) stays out, so the review page reads a stable shape.
-const CHANGES_FIELDS = ['outcome', 'batch', 'rework', 'changes', 'tests', 'verifyPassed', 'liveProven', 'results',
-  'notYet', 'unresolvedBlocking', 'conflicts', 'impossibleCriteria', 'environmentIssues', 'escalations',
-  'agentFailures', 'verifyNeedsApproval', 'refactors', 'hygiene', 'growthChecks', 'commit', 'changedFiles', 'base',
-  'reason', 'failedAgent', 'notes']
+// (debug data, previews) stays out, so the file keeps a stable shape.
+const CHANGES_FIELDS = ['outcome', 'verifyPassed', 'liveProven', 'results', 'unresolvedBlocking', 'conflicts',
+  'impossibleCriteria', 'environmentIssues', 'escalations', 'agentFailures', 'verifyNeedsApproval', 'refactors',
+  'hygiene', 'changedFiles', 'reason', 'failedAgent', 'notes']
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -81,8 +79,6 @@ function shapeProblem(artifact, v) {
   if (artifact === 'requirements') {
     if (typeof v.requirements !== 'string') return '`requirements` is not a string'
     if (!Array.isArray(v.successCriteria)) return '`successCriteria` is not an array'
-  } else if (artifact === 'design') {
-    if (!Array.isArray(v.sections)) return '`sections` is not an array'
   } else if (artifact === 'plan') {
     if (!Array.isArray(v.steps) || v.steps.length === 0) return '`steps` is missing or empty'
   }
@@ -92,7 +88,7 @@ function shapeProblem(artifact, v) {
 // An invalid newest result is reported, not replaced by an older valid one: the older one is what
 // the run moved past, and building from it silently would be worse than stopping.
 export function pickArtifacts(agents) {
-  const out = { requirements: null, design: null, plan: null, invalid: [] }
+  const out = { requirements: null, plan: null, invalid: [] }
   for (const artifact of ARTIFACTS) {
     let last = null
     for (const a of agents) if (LABELS[artifact].includes(a.label) && succeeded(a)) last = a
@@ -111,7 +107,7 @@ export function changesFrom(result) {
 
 // What the next workflow call receives in place of the full plan: enough to route and brief agents,
 // with paths to the full files for any agent that needs the detail.
-export function manifestFrom({ requirements, design, plan }, runDir) {
+export function manifestFrom({ requirements, plan }, runDir) {
   const dir = path.resolve(runDir)
   const r = requirements || {}
   const research = {
@@ -119,15 +115,6 @@ export function manifestFrom({ requirements, design, plan }, runDir) {
     successCriteria: r.successCriteria,
     verifyMethod: r.verifyMethod ?? null,
     openQuestions: (Array.isArray(r.openQuestions) ? r.openQuestions : []).filter((q) => !(isObj(q) && q.blocksPlan === true)),
-    contractSurfaces: Array.isArray(r.contractSurfaces) ? r.contractSurfaces : [],
-  }
-  let d = null
-  if (design) {
-    const kinds = []
-    for (const s of Array.isArray(design.sections) ? design.sections : []) {
-      if (isObj(s) && typeof s.kind === 'string' && !kinds.includes(s.kind)) kinds.push(s.kind)
-    }
-    d = { path: path.join(dir, 'design.json'), kinds }
   }
   let p = null
   if (plan) {
@@ -138,10 +125,9 @@ export function manifestFrom({ requirements, design, plan }, runDir) {
         title: isObj(s) && typeof s.title === 'string' ? s.title : '',
         files: isObj(s) && Array.isArray(s.files) ? s.files : [],
       })),
-      batches: (Array.isArray(plan.batches) ? plan.batches : []).filter(isObj).map((b) => ({ title: b.title, steps: b.steps, why: b.why })),
     }
   }
-  return { research, design: d, plan: p }
+  return { research, plan: p }
 }
 
 // ── filesystem parts ────────────────────────────────────────────────────────
@@ -224,8 +210,8 @@ function extract(runId, runDir, projectsDir) {
     const result = isObj(record) && isObj(record.result) ? record.result : null
     if (result) {
       const outcome = typeof result.outcome === 'string' ? result.outcome : ''
-      // A stop before the build began (research, the contract or the plan got no answer) belongs with
-      // the gate, not with a change review of work that never started. A build call always reports
+      // A stop before the build began (research or the plan got no answer) belongs with the gate, not
+      // with the result of a build that never started. A build call always reports
       // `changedFiles`, even when it stopped on its first agent.
       const beforeBuild = outcome === 'error' && !('changedFiles' in result)
       if (outcome.startsWith('awaiting-') || outcome === 'needs-clarification' || beforeBuild) {
@@ -233,8 +219,7 @@ function extract(runId, runDir, projectsDir) {
         writeJson(file, { ...result, timing })
         written.push(file)
       } else {
-        const index = isObj(result.batch) && typeof result.batch.index === 'number' ? result.batch.index : null
-        const file = path.join(dir, index === null ? 'changes.json' : `changes-b${index}.json`)
+        const file = path.join(dir, 'changes.json')
         writeJson(file, changesFrom(result))
         written.push(file)
       }
@@ -267,9 +252,8 @@ function manifest(runDir) {
   const dir = path.resolve(runDir)
   if (!fs.existsSync(path.join(dir, 'requirements.json'))) stop(`${path.join(dir, 'requirements.json')} not found; run the extract step first.`)
   const requirements = readArtifact(dir, 'requirements')
-  const design = readArtifact(dir, 'design')
   const plan = readArtifact(dir, 'plan')
-  return manifestFrom({ requirements, design, plan }, dir)
+  return manifestFrom({ requirements, plan }, dir)
 }
 
 function parseArgs(argv) {

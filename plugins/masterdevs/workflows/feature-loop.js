@@ -1,9 +1,9 @@
 export const meta = {
   name: 'masterdevs-feature-loop',
-  description: 'One RPI-style loop in a single worktree: Research the code and settle the requirements, state the design contract when the feature changes one (STOP for approval), Plan the design (strongest model) then STOP for human approval, and on the build call Implement → Refactor → (Verify ∥ Review) → Iterate. The loop repeats ONLY while critical/high findings or a failed verification remain; medium/low findings are batched into a single closing Polish pass instead of buying another full round. Each phase runs in a fresh context seeded by the prior phase\'s terse artifact, so context stays small and cheap.',
+  description: 'One RPI-style loop in a single worktree: Research the code and settle the requirements, Plan the design (strongest model) then STOP for human approval, and on the second call Implement → Refactor → (Verify ∥ Review) → Iterate. The loop repeats ONLY while critical/high findings or a failed verification remain; medium/low findings are batched into a single closing Polish pass instead of buying another full round. Each phase runs in a fresh context seeded by the prior phase\'s terse artifact, so context stays small and cheap.',
   phases: [
     { title: 'Research', detail: 'clarify requirements, research code/specs, define success criteria' },
-    { title: 'Plan', detail: 'design contract when a contract changes, then the handoff-ready plan (playbook patterns + lessons)' },
+    { title: 'Plan', detail: 'handoff-ready implementation plan (playbook patterns + lessons)' },
     { title: 'Implement', detail: 'build the plan step by step' },
     { title: 'Refactor', detail: 'catch refactor opportunities the implementation created' },
     { title: 'Verify', detail: 'exercise against success criteria (runs alongside Review)' },
@@ -24,20 +24,9 @@ export const meta = {
 //                  build agents read it. (A caller may still pass the whole plan; it is then inlined.)
 //   userReviewers: [{name, agentType, model}] — the user roster, already read (saves an agent spawn)
 // All three fall back gracefully when absent, so the workflow still runs standalone.
-// Between the two, only when the feature changes a contract (a table, an API, a payload, a query, an
-// algorithm, the structure of a workflow, a flow, a dependency, a UI surface): the first call stops EARLY with the design contract
-// (`awaiting-design-approval`), and a call with startFrom: 'plan' writes the plan against the approved
-// contract in <runDir>/design.json. It takes `approved: {research}`.
-// Review comments at either stop go back to the Architect, who revises the document it wrote:
-//   startFrom: 'design', comments: [text] — revise the contract, then stop for approval again.
-//   startFrom: 'plan',   comments: [text] — revise the plan, then stop at the plan gate again.
-// Optional on a build call (startFrom: 'implement'):
-//   batch:     {index, count, title, steps: [1-based step numbers]} — build only this batch of the plan.
-//              Each batch is its own call, so the user can review one while the next is built.
-//   revisions: [text] — rework: apply these review comments to work that is already built.
-//   forward:   [text] — review comments on an earlier batch that apply to this one.
-//   commit:    true   — commit the batch once it is verified.
-//   base:      the git ref the batch started from, echoed back for the change review.
+// Changes the user asks for at the plan gate go back to the Architect, who revises its own plan:
+//   startFrom: 'plan', approved: {research}, comments: [text] — revise the plan, then stop at the gate again.
+// Optional on the second call (startFrom: 'implement'):
 //   pluginRoot: this plugin's folder, so agents can run its scripts (hygiene.mjs).
 // Optional on the first call:
 //   persist: true  — also have one agent write requirements.json and plan.json into runDir. The skill
@@ -73,11 +62,9 @@ const MAX_PLAN_REVISIONS = 1   // Plan↔fact-check loop, before the human ever 
 const BLOCKING = new Set(['critical', 'high'])
 // The approved artifacts are the agents' structured results, stored as JSON: one copy, written once.
 // They used to be written three times — the structured result, a readable file, and that file's
-// trailing JSON block — and the time a planning step takes follows the amount its model writes. The
-// readable form is now a page a script renders from these files (see scripts/review-page.mjs).
+// trailing JSON block — and the time a planning step takes follows the amount its model writes.
 const reqPath = runDir ? `${runDir}/requirements.json` : null
 const planFilePath = runDir ? `${runDir}/plan.json` : null
-const designPath = runDir ? `${runDir}/design.json` : null
 // Measured over 93 real plans: the JSON was 32K characters at the median and 46K at the 90th
 // percentile. Every build agent reads the plan again, so a plan past this size is reported at the gate.
 const PLAN_CHAR_BUDGET = 48000
@@ -196,17 +183,11 @@ const TEST_SCOPE_RULE =
     : ``)
 
 // ── Schemas ────────────────────────────────────────────────────────────────
-const CONTRACT_SURFACES = ['data-model', 'api', 'payload', 'query', 'algorithm', 'workflow', 'flow', 'dependency', 'ui']
-
 const RESEARCH_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['requirements', 'successCriteria', 'verifyMethod', 'openQuestions', 'contractSurfaces'],
+  required: ['requirements', 'successCriteria', 'verifyMethod', 'openQuestions'],
   properties: {
     requirements: { type: 'string' },                 // terse, resolved statement of what to build
-    // Which kinds of contract this feature creates or changes. Non-empty means other code or other
-    // people will depend on a shape this feature decides — so that shape is written down and approved
-    // BEFORE the plan, in the design contract. Empty means there is nothing to agree first.
-    contractSurfaces: { type: 'array', items: { type: 'string', enum: CONTRACT_SURFACES } },
     // What research could not settle. Each carries the answer Research recommends, so a question never
     // reaches the user without a default. Only `blocksPlan` ones stop the run; the rest travel into the
     // plan as assumptions and are shown at the one approval gate. Before this, any open question
@@ -279,103 +260,12 @@ const CLAIMS = { type: 'array', items: {
   },
 } }
 
-// What the review page shows first. A reviewer said the documents were hard to decide from: no picture,
-// open questions buried in prose, and no way to see what a comment had changed. So both documents carry
-// one `review` part, and every field in it is required so that each question is asked — an empty list
-// is a stated answer ("nothing is open", "this is the first version").
-const DIAGRAM = {
-  type: 'object', additionalProperties: false, required: ['kind', 'title', 'caption', 'nodes', 'edges'],
-  properties: {
-    kind: { type: 'string', enum: ['flow', 'sequence', 'state', 'entity'] },
-    title: { type: 'string' }, caption: { type: 'string' },
-    nodes: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['id', 'label'],
-      properties: {
-        id: { type: 'string' }, label: { type: 'string' }, group: { type: 'string' }, note: { type: 'string' },
-        change: { type: 'string', enum: ['', 'new', 'changed', 'removed'] },
-        files: { type: 'array', items: { type: 'string' } },    // joins a part to the steps that touch it
-        fields: { type: 'array', items: { type: 'string' } },   // the columns of a table
-      },
-    } },
-    edges: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['from', 'to', 'label'],
-      properties: {
-        from: { type: 'string' }, to: { type: 'string' },
-        label: { type: 'string' },      // an action: what the first part does to the second
-        choice: { type: 'integer' },    // in a decision's diagram: the choice (1-based) this arrow exists under
-      },
-    } },
-  },
-}
-const REVIEW = {
-  type: 'object', additionalProperties: false,
-  required: ['title', 'today', 'outcome', 'howItWorks', 'diagram', 'decisions', 'responses'],
-  properties: {
-    title: { type: 'string' },     // the name of the feature
-    today: { type: 'string' },     // the behavior now
-    outcome: { type: 'string' },   // the result proposed
-    howItWorks: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['event', 'starts', 'result'],
-      properties: { event: { type: 'string' }, starts: { type: 'string' }, result: { type: 'string' }, needsDecision: { type: 'boolean' } },
-    } },
-    diagram: DIAGRAM,
-    // One entry per open engineering question. The document is written on the recommended choice, so a
-    // reviewer who agrees has nothing to do, and one who does not sends back exactly one choice.
-    decisions: { type: 'array', items: {
-      type: 'object', additionalProperties: false,
-      required: ['kind', 'question', 'why', 'example', 'choices', 'recommendation'],
-      properties: {
-        kind: { type: 'string', enum: ['decision', 'contradiction', 'assumption'] },
-        needsDecision: { type: 'boolean' },   // the document is not right until the user answers
-        question: { type: 'string' }, why: { type: 'string' }, example: { type: 'string' },
-        choices: { type: 'array', items: {
-          type: 'object', additionalProperties: false, required: ['label', 'consequence', 'recommended'],
-          properties: { label: { type: 'string' }, consequence: { type: 'string' }, recommended: { type: 'boolean' } },
-        } },
-        recommendation: { type: 'string' },
-        sources: { type: 'array', items: {    // a contradiction: the two passages that disagree
-          type: 'object', additionalProperties: false, required: ['where', 'says'],
-          properties: { where: { type: 'string' }, says: { type: 'string' } },
-        } },
-        affects: { type: 'array', items: { type: 'string' } },   // steps, criteria and tests the answer changes
-        diagram: DIAGRAM,
-        answer: { type: 'string' },        // the label the user chose on an earlier version
-        invalidated: { type: 'string' },   // why a later change made that answer wrong
-      },
-    } },
-    // After a revision: what became of each comment and each saved decision. Empty on a first version.
-    responses: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['to', 'disposition', 'changed', 'where', 'open'],
-      properties: {
-        to: { type: 'string' },
-        disposition: { type: 'string', enum: ['applied', 'partly', 'declined', 'answered'] },
-        changed: { type: 'string' },
-        where: { type: 'array', items: { type: 'string' } },   // "step 3", "decision 2", "diagram", a section name
-        open: { type: 'string' },
-      },
-    } },
-  },
-}
-
 const PLAN_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['summary', 'steps', 'lenses', 'claims', 'batches', 'review'],
+  type: 'object', additionalProperties: false, required: ['summary', 'steps', 'lenses', 'claims'],
   properties: {
     summary: { type: 'string' },
-    review: REVIEW,
     lenses: { type: 'array', items: { type: 'string' } },
     claims: CLAIMS,
-    // How a large plan divides into slices that each leave the tree working, are verified on their
-    // own, and are committed before the next starts. Empty means one pass is enough. Required so the
-    // Architect decides it; the user approves the split at the plan gate.
-    batches: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['title', 'steps', 'why', 'works'],
-      properties: {
-        title: { type: 'string' },
-        steps: { type: 'array', items: { type: 'integer' } },   // 1-based step numbers
-        why: { type: 'string' },                                // why this slice stands alone
-        works: { type: 'string' },                              // what works when this slice is complete
-      },
-    } },
     steps: { type: 'array', items: {
       type: 'object', additionalProperties: false,
       required: ['title', 'intent', 'files', 'acceptance', 'reuse', 'tests'],
@@ -413,78 +303,6 @@ const PLAN_CORRECTION_SCHEMA = {
       properties: { number: { type: 'integer' }, step: PLAN_SCHEMA.properties.steps.items },   // 1-based, in the plan that was checked
     } },
     claims: CLAIMS,
-  },
-}
-
-// The design contract: the shapes other code and other people will depend on, agreed before the plan.
-// One uniform entry per changed surface keeps the document scannable — a reviewer reads "before" and
-// "after" for a table exactly as for an endpoint. Everything is required so every question is asked;
-// an empty list is a stated answer ("nothing fails differently", "the defaults hold").
-const DESIGN_SCHEMA = {
-  type: 'object', additionalProperties: false,
-  required: ['summary', 'sections', 'failureModes', 'quality', 'growth', 'patterns', 'review', 'research'],
-  properties: {
-    summary: { type: 'string' },   // plain language, for a reader who did not write it
-    review: REVIEW,
-    // What the Architect read to decide the contract, each fact with where it is. The plan is written by a
-    // fresh agent that used to find the same files again; it now starts from these.
-    research: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['where', 'finding'],
-      properties: { where: { type: 'string' }, finding: { type: 'string' } },
-    } },
-    sections: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['kind', 'name', 'change', 'before', 'after'],
-      properties: {
-        kind: { type: 'string', enum: ['data-model', 'api', 'payload', 'query', 'algorithm', 'workflow', 'flow',
-          'dependency', 'ui-hook', 'ui-component'] },
-        name: { type: 'string' },
-        change: { type: 'string', enum: ['new', 'changed', 'removed'] },
-        before: { type: 'string' },   // the shape as the code has it today; "" for new
-        after: { type: 'string' },    // the shape this feature leaves; "" for removed
-        notes: { type: 'string' },
-        uses: { type: 'array', items: { type: 'string' } },      // endpoints a hook or component calls
-        states: { type: 'array', items: {                        // every state a component can be in
-          type: 'object', additionalProperties: false, required: ['name', 'sketch'],
-          properties: { name: { type: 'string' }, sketch: { type: 'string' } },
-        } },
-        growth: { type: 'string' },   // how time grows with data volume (queries, algorithms)
-        inFlight: { type: 'string' }, // a workflow: what happens to executions already running at deploy
-      },
-    } },
-    failureModes: { type: 'array', items: {   // partial failure, retry, two requests at once
-      type: 'object', additionalProperties: false, required: ['case', 'behavior'],
-      properties: { case: { type: 'string' }, behavior: { type: 'string' } },
-    } },
-    // Deviations ONLY. The defaults live in the Architect's definition; an empty list means they hold.
-    quality: {
-      type: 'object', additionalProperties: false, required: ['performance', 'scale', 'security'],
-      properties: {
-        performance: { type: 'array', items: { type: 'string' } },
-        scale: { type: 'array', items: { type: 'string' } },
-        security: { type: 'array', items: { type: 'string' } },
-      },
-    },
-    // One real feature shipped workflows whose duration grew far faster than the table they read.
-    // Nothing asked how the cost grows, so nothing answered. Now it is a required statement.
-    growth: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['workflow', 'driver', 'growth', 'evidence'],
-      properties: { workflow: { type: 'string' }, driver: { type: 'string' }, growth: { type: 'string' }, evidence: { type: 'string' } },
-    } },
-    patterns: { type: 'array', items: {   // baseline Playbook patterns that apply, and where
-      type: 'object', additionalProperties: false, required: ['pattern', 'appliesTo'],
-      properties: { pattern: { type: 'string' }, appliesTo: { type: 'string' } },
-    } },
-  },
-}
-
-// Where the plan and the approved contract disagree. Reported at the plan gate, never patched silently.
-const CONTRACT_CHECK_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['differences'],
-  properties: {
-    differences: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['item', 'contract', 'plan', 'soWhat'],
-      properties: { item: { type: 'string' }, contract: { type: 'string' }, plan: { type: 'string' }, soWhat: { type: 'string' } },
-    } },
   },
 }
 
@@ -596,40 +414,12 @@ const PUNTED = { type: 'array', items: {
   properties: { item: { type: 'string' }, reason: { type: 'string' } },
 } }
 
-// The change review the user reads is built from these two lists, and the engineer is the only one
-// who knows the answers: WHY a change was made, and where it left the plan. Reconstructing either
-// from a diff afterwards is guesswork, so they are required at the source.
-const CHANGES = { type: 'array', items: {
-  type: 'object', additionalProperties: false, required: ['purpose', 'why', 'step', 'files', 'deviation'],
-  properties: {
-    purpose: { type: 'string' },                         // one entry per purpose, not per file
-    why: { type: 'string' },                             // why the change was needed
-    step: { type: 'integer' },                           // 1-based plan step; 0 when it belongs to none
-    files: { type: 'array', items: { type: 'string' } },
-    deviation: { type: 'string' },                       // what differs from the plan and why; "" when nothing does
-  },
-} }
-const TESTS = { type: 'array', items: {
-  type: 'object', additionalProperties: false, required: ['file', 'name', 'protects', 'value', 'valueWhy'],
-  properties: {
-    file: { type: 'string' }, name: { type: 'string' },
-    protects: { type: 'string' },                        // the success criterion or risk the test guards
-    // The engineer's own estimate of how much the test is worth keeping — shown to the user as an
-    // estimate. `low` is a flag for removal: restates the implementation, duplicates another test,
-    // or cannot fail.
-    value: { type: 'string', enum: ['high', 'medium', 'low'] },
-    valueWhy: { type: 'string' },
-  },
-} }
-
 const IMPLEMENT_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['status', 'changedFiles', 'notes', 'changes', 'tests'],
+  type: 'object', additionalProperties: false, required: ['status', 'changedFiles', 'notes'],
   properties: {
     status: { type: 'string', enum: ['done', 'blocked'] },
     changedFiles: { type: 'array', items: { type: 'string' } },
     notes: { type: 'string' },
-    changes: CHANGES,
-    tests: TESTS,
     escalations: ESCALATIONS,
     punted: PUNTED,
   },
@@ -681,17 +471,6 @@ const VERIFY_SCHEMA = {
       type: 'object', additionalProperties: false, required: ['criterion', 'why'],
       properties: { criterion: { type: 'string' }, why: { type: 'string' } },
     } },
-    // Batch builds only: criteria that only a LATER batch can satisfy. They are left out of `passed`
-    // and re-judged when their batch is built, so an unfinished feature is not sent to a fix agent.
-    notYet: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['criterion', 'why'],
-      properties: { criterion: { type: 'string' }, why: { type: 'string' } },
-    } },
-    // How each workflow's time grew between two data volumes, against what the design contract said.
-    growth: { type: 'array', items: {
-      type: 'object', additionalProperties: false, required: ['workflow', 'measured', 'holds'],
-      properties: { workflow: { type: 'string' }, measured: { type: 'string' }, holds: { type: 'boolean' } },
-    } },
     // The check could not run because the ENVIRONMENT failed: a database or service is down, a
     // dependency or credential is missing, the disk is full, the suite hung. No code change fixes any
     // of these, so — like `impossible` — one entry here ends the fix loop and goes to the user. Without
@@ -715,15 +494,6 @@ const PREPARE_SCHEMA = {
       type: 'object', additionalProperties: false, required: ['what', 'why'],
       properties: { what: { type: 'string' }, why: { type: 'string' } },
     } },
-  },
-}
-
-const COMMIT_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['sha', 'message', 'problem'],
-  properties: {
-    sha: { type: 'string' },        // "" when no commit was made
-    message: { type: 'string' },
-    problem: { type: 'string' },    // why no commit was made; "" on success
   },
 }
 
@@ -901,54 +671,16 @@ const PLAN_MANIFEST_SCHEMA = {
 const PERSIST_SCHEMA = { type: 'object', additionalProperties: false, required: ['written'],
   properties: { written: { type: 'array', items: { type: 'string' } } } }
 
-// The approved design contract exists exactly when research found a contract surface and there is a
-// run folder to keep it in. The script cannot look at the disk, so it derives this from the two facts
-// it does have, the same way on every call.
-const hasDesign = () => !!(designPath && research && (research.contractSurfaces || []).length)
-const designBlock = () => !hasDesign() ? `` :
-  `The user approved a DESIGN CONTRACT for this feature: the JSON file ${designPath}. Read it before you ` +
-  `plan. The plan must build exactly those shapes — the same names, fields, types, flows and component ` +
-  `states — and meet its growth statements. Where a step truly has to depart from the contract, say so ` +
-  `in that step's \`guidance\` with the reason: a silent difference is a defect, and the plan is checked ` +
-  `against the contract before the user sees it. Its \`research\` lists what was already read to decide ` +
-  `the contract, each fact with where it is: start from it, and read or search again only for what it ` +
-  `does not cover.\n\n`
-
-// What makes the plan reviewable by someone who did not write it, and buildable in slices.
+// What makes the plan readable by someone who did not write it.
 const PLAN_SHAPE_RULE =
-  `Your instructions define three more required parts of the plan: \`summary\`, written for a reviewer ` +
-  `who did not write it; \`tests\` per step, each with what it protects; and \`batches\`, proposed only ` +
-  `when the plan is too large for one pass and left empty otherwise.`
-
-// The review page shows `review` first. The standard is in architect.md, the one place it is stated.
-const REVIEW_RULE =
-  `Fill \`review\` as the "Written for review" section of your instructions defines it: the name of the ` +
-  `feature, what happens today and after, a diagram of the whole change, and one decision for each open ` +
-  `question, with a concrete example and your recommendation. Write the document on the recommended ` +
-  `choice of each decision. Where two sources disagree, make it a decision that quotes both — never ` +
-  `choose a side without saying so.`
-
-// With an agreed design the reader has already seen what changes and how it works. A plan that wrote it
-// all again made the two pages look the same, and the user waited while it was written. So the review
-// part of such a plan holds only what the plan adds.
-const planReviewRule = () => !hasDesign() ? REVIEW_RULE :
-  `Fill \`review\` for a reader who has ALREADY agreed the design contract, as the "Written for review" ` +
-  `section of your instructions defines for a plan that follows a contract. The contract says what happens ` +
-  `today, what happens after, and how it works: do not write those again. Leave \`today\` and ` +
-  `\`howItWorks\` empty, and give \`outcome\` in one sentence. In \`diagram\`, draw the build: which ` +
-  `step or batch builds which part of the contract. In \`decisions\`, give only the questions this plan ` +
-  `opens, and never ask again what the contract settled. Write the plan on the recommended choice of each ` +
-  `decision.`
+  `Your instructions define two more required parts of the plan: \`summary\`, written for a reader ` +
+  `who did not write it; and \`tests\` per step, each with what it protects.`
 
 const PLAN_SIZE_RULE =
   `Size. Every agent that builds from this plan reads all of it, and the time this step takes follows the ` +
   `amount you write. Keep the whole plan under about ${PLAN_CHAR_BUDGET} characters of JSON: one spec line ` +
   `per design decision, no restated requirements, no instruction repeated across steps. If the work cannot ` +
-  `be specified in that space, say so in \`summary\` rather than cutting a step short. \`review\` is read ` +
-  `by the user, not by the build, and does not count toward this size.`
-
-// The size the build pays for: every part of the plan that a build agent reads. `review` is for the user.
-const buildPart = (p) => ({ ...p, review: undefined })
+  `be specified in that space, say so in \`summary\` rather than cutting a step short.`
 
 // ── A local correction after the fact check ─────────────────────────────────
 // A false claim is most often local: a count or a name that one or two steps used. Writing the whole plan
@@ -968,80 +700,16 @@ const applyCorrection = (p, fix) => {
   return { ...p, steps: next, claims: fix.claims || [] }
 }
 
-// ── Review comments on a document the user has already seen ─────────────────
-// Every stop shows one review page, and the page sends back comments. At the design and plan stops a
-// comment is acted on by the agent that wrote the document: it reads its own earlier version from the
-// run folder, applies what the user asked, and returns the whole document again for another look.
+// ── Comments on a plan the user has already seen ────────────────────────────
+// At the plan gate the user may ask for changes. The Architect reads its own earlier plan from the run
+// folder, applies what the user asked, and returns the whole plan again for another look.
 const reviewComments = Array.isArray(input.comments) ? input.comments.filter(Boolean) : []
-const commentsBlock = (file, noun) => (!reviewComments.length || !file) ? `` :
-  `The user has REVIEWED an earlier version of this ${noun} — the JSON file ${file}. Read it first. These ` +
-  `are their comments and the decisions they saved:\n${reviewComments.map((c) => `- ${c}`).join('\n')}\n` +
-  `Apply every one, keep everything they did not comment on, and return the COMPLETE revised ${noun}. ` +
-  `Answer each one in \`review.responses\`, keep each saved decision with its \`answer\`, and mark an ` +
-  `earlier answer that this revision makes wrong as \`invalidated\` — as the "When the user sends review ` +
-  `comments" section of your instructions defines. A comment you cannot meet is \`declined\` with the ` +
-  `reason — never drop one silently.\n\n`
-const designLabel = startFrom === 'design' ? 'design:revised' : 'design'
-
-  // ── Design contract — only when the feature changes one ───────────────────
-  // Tables, request and response bodies, payloads, query shapes, flows: once code depends on them they
-  // are the expensive things to change, and in a plan they sit buried inside step guidance where a
-  // reviewer cannot see them side by side. So they are stated on their own, in full, and approved
-  // BEFORE the plan is written — and the plan is then checked against them. A feature that changes
-  // none of them skips this entirely: no agent, no stop.
-  // It needs a run folder, because the approved contract has to outlive this call.
-async function designStop() {
-  const surfaces = research.contractSurfaces || []
-  if (surfaces.length && !designPath) log('no run folder — the design contract step is skipped')
-  if (surfaces.length && designPath) {
-    phase('Plan')
-    const design = await withFallback(
-      `You are the Architect. Before any plan is written, state this feature's DESIGN CONTRACT: the shapes ` +
-      `that other code and other people will depend on. The user approves it, and the plan is then checked ` +
-      `against it — so decide here. Follow the "Design contract" section of your instructions.\n\n` +
-      commentsBlock(designPath, 'contract') +
-      `Requirements:\n${research.requirements}\n\n` +
-      `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
-      assumptionsBlock() +
-      // The standard itself — full shapes, component states, growth, failure cases, the default quality
-      // rules — is in architect.md, the one place it is stated. This prompt carries only the task.
-      `Research found that this feature creates or changes: ${surfaces.join(', ')}. State one section per ` +
-      `new or changed surface, and nothing the feature leaves alone. \`quality\` holds ONLY departures ` +
-      `from the defaults your instructions list. Fill \`research\` as that section defines it: the plan ` +
-      `starts from it.\n\n` + REVIEW_RULE + `\n\n${playbookNote}`,
-      { label: designLabel, phase: 'Plan', schema: DESIGN_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
-    )
-    if (!design) return stopNoAnswer(designLabel, { requirements: research.requirements })
-    if (input.persist) {
-      const kept = await agent(
-        `Write these two JSON documents to disk EXACTLY as given — same keys, same values, nothing added, ` +
-        `nothing reworded, nothing left out. Create the folder if it is missing. Then read each file back ` +
-        `and confirm it parses as JSON.\n\n` +
-        `1) ${reqPath}\n${JSON.stringify(research)}\n\n2) ${designPath}\n${JSON.stringify(design)}`,
-        { label: 'persist-artifacts', phase: 'Plan', agentType: 'general-purpose', model: 'sonnet', schema: PERSIST_SCHEMA }
-      )
-      if (!kept) noAnswer('persist-artifacts')
-    }
-    // STOP for approval of the contract. The plan is written on the next call (startFrom: 'plan').
-    log(`Design contract ready (${design.sections.length} surface(s)) — stopping for human approval`)
-    return {
-      outcome: 'awaiting-design-approval',
-      summary: design.summary,
-      surfaces,
-      sectionCount: design.sections.length,
-      kinds: [...new Set(design.sections.map((x) => x.kind))],
-      qualityDeviations: design.quality.performance.length + design.quality.scale.length + design.quality.security.length,
-      growth: design.growth,
-      assumptions,
-      liveCheck: { mode: liveMode(research), needs: (research.verifyMethod && research.verifyMethod.needs) || [] },
-      agentFailures,
-      requirementsPath: reqPath,
-      designPath,
-      outputTokens: (typeof budget !== 'undefined' && budget) ? budget.spent() : undefined,
-    }
-  }
-  return null
-}
+const commentsBlock = (file) => (!reviewComments.length || !file) ? `` :
+  `The user has REVIEWED an earlier version of this plan — the JSON file ${file}. Read it first. These ` +
+  `are their comments:\n${reviewComments.map((c) => `- ${c}`).join('\n')}\n` +
+  `Apply every one, keep everything they did not comment on, and return the COMPLETE revised plan. ` +
+  `Where you cannot do what a comment asks, say so in \`summary\` with the reason — never drop one ` +
+  `silently.\n\n`
 
 if (startFrom === 'implement') {
   // ── Resume after plan approval: use the artifacts the skill already read, else load them ──
@@ -1069,9 +737,9 @@ if (startFrom === 'implement') {
   plan = loaded.plan
   if (!Array.isArray(plan.steps) || plan.steps.length === 0) throw new Error('The approved plan has no steps')
 } else {
- if (startFrom === 'plan' || startFrom === 'design') {
-  // ── Resume at the plan (after design approval) or at the contract (the user sent comments on it):
-  //    the requirements arrive in args, else one agent reads them ──
+ if (startFrom === 'plan') {
+  // ── Resume at the plan (the user sent comments on it): the requirements arrive in args, else one
+  //    agent reads them ──
   phase('Plan')
   research = (approved && approved.research) || null
   if (!research) {
@@ -1085,11 +753,6 @@ if (startFrom === 'implement') {
     research = loadedReq.research
   }
   assumptions = (research.openQuestions || []).filter((q) => !q.blocksPlan)
-  if (startFrom === 'design') {
-    const revisedDesign = await designStop()
-    if (revisedDesign) return revisedDesign
-    throw new Error(`feature-loop: startFrom: 'design' needs a run folder and requirements that name a contract surface`)
-  }
  } else {
   // ── Phase: Research ──
   phase('Research')
@@ -1113,13 +776,6 @@ if (startFrom === 'implement') {
     `that stops the run and asks the user. Every other question travels on with its recommended answer as an ` +
     `assumption — the plan is built on it, and the user sees it at the one approval gate. Leave the list ` +
     `empty if there are none.` +
-    ` List in \`contractSurfaces\` every kind of contract this feature creates or changes: data-model ` +
-    `(tables, columns, stored shapes), api (requests and responses), payload (network or event messages), ` +
-    `query (a query whose result shape or cost changes), algorithm, workflow (the structure of a workflow ` +
-    `that a workflow engine or job orchestrator runs: its steps and their order, child workflows, the ` +
-    `messages it accepts, its timers, its retry and timeout rules), flow (a sequence or process across ` +
-    `components), dependency (a new or changed dependency between modules, or on a library or service), ui ` +
-    `(hooks, components, their properties). Leave it empty only when the change touches none of them.` +
     ` Define \`successCriteria\` — concrete happy / ` +
     `failure / edge behaviors with how to prove each — and a \`verifyMethod\`: how to exercise this feature live ` +
     `(app, endpoints, integration), listing any \`riskySteps\` that are destructive/irreversible and must not run ` +
@@ -1153,9 +809,6 @@ if (startFrom === 'implement') {
   }
   log(`requirements resolved; ${research.successCriteria.length} success criteria` +
     (assumptions.length ? `; ${assumptions.length} assumption(s) carried to the plan gate` : ``))
-
-  const designStopped = await designStop()
-  if (designStopped) return designStopped
  }
 
   // ── Phase: Plan (strongest model) ──
@@ -1169,8 +822,7 @@ if (startFrom === 'implement') {
     `Requirements:\n${research.requirements}\n\n` +
     `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
     assumptionsBlock() +
-    designBlock() +
-    commentsBlock(planFilePath, 'plan') +
+    commentsBlock(planFilePath) +
     `${playbookNote}\n\n` +
     `Prioritize, in order: correct design patterns, modularity, reusability, maintainability, readability. RESOLVE ` +
     `the design — for each step inline concrete \`guidance\` (the pattern/refactor and HOW to apply it here), so the ` +
@@ -1185,7 +837,7 @@ if (startFrom === 'implement') {
     `nothing fits, say so explicitly and why ("nothing existing handles X because …"). An empty answer is not ` +
     `an option: a duplicate you fail to notice here is one nobody notices, and it ships as a second copy that ` +
     `drifts from the first.\n\n` +
-    CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + planReviewRule() + `\n\n` + PLAN_SIZE_RULE,
+    CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + PLAN_SIZE_RULE,
     { label: 'plan', phase: 'Plan', schema: PLAN_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
     ),
     () => agent(
@@ -1281,14 +933,14 @@ if (startFrom === 'implement') {
     const fix = await agent(
       `Your plan rested on claims about the code that turned out to be FALSE. Correct it.\n\n` +
       `Refuted claims, with what is actually true:\n${JSON.stringify(refuted, null, 2)}\n\n` +
-      `Previous plan:\n${JSON.stringify(buildPart(plan), null, 2)}\n\n` +
+      `Previous plan:\n${JSON.stringify(plan, null, 2)}\n\n` +
       `Return ONLY what changes. In \`steps\`: each step that depended on a refuted claim, complete, with ` +
       `its 1-based \`number\` in the previous plan. Every step you do not return stays exactly as it is. ` +
       `In \`claims\`: the claims the corrected steps now rest on, in place of the refuted ones. Do not ` +
       `repeat a claim that was verified.\n` +
       `Set \`rewrite\` to true and return no steps when the correction is NOT local: a step has to be ` +
-      `added, removed or moved, the batches change, or \`summary\` or \`review\` would no longer say ` +
-      `what the plan does. The whole plan is then written again.\n\n` + designBlock() + CLAIMS_RULE,
+      `added, removed or moved, or \`summary\` would no longer say what the plan does. The whole plan is ` +
+      `then written again.\n\n` + CLAIMS_RULE,
       { label: 'plan:corrected', phase: 'Plan', schema: PLAN_CORRECTION_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
     )
     const corrected = applyCorrection(plan, fix)
@@ -1311,37 +963,14 @@ if (startFrom === 'implement') {
       `Previous plan:\n${JSON.stringify(plan, null, 2)}\n\n` +
       `Rework every step that depended on a refuted claim — the fix is often structural, not a one-line ` +
       `correction, so do not simply patch the wording. Leave steps that did not depend on them byte-identical. ` +
-      `Return the COMPLETE revised plan, and bring \`review\` in line with it.\n\n` + designBlock() + CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + planReviewRule() + `\n\n` + PLAN_SIZE_RULE,
+      `Return the COMPLETE revised plan.\n\n` + CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + PLAN_SIZE_RULE,
       { label: 'plan:revised', phase: 'Plan', schema: PLAN_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
     )
     if (!revised || !revised.steps || !revised.steps.length) break
     plan = revised
   }
 
-  // ── Does the plan build the contract the user approved? ────────────────────
-  // Run once, on the final plan. A difference is reported at the gate with its consequence; the user
-  // decides whether the plan or the contract is the one to change.
-  let contractDifferences = []
-  if (hasDesign()) {
-    const contract = await agent(
-      `You are checking an implementation plan against the design contract the user ALREADY APPROVED. You ` +
-      `are strictly READ-ONLY.\n\nThe contract is the JSON file ${designPath}. Read it first.\n\n` +
-      `Report every place the plan would build something DIFFERENT from the contract: a field, column or ` +
-      `property with another name or type, or missing, or added; a request, response or payload shaped ` +
-      `differently; a flow with steps in another order; a contract surface no step builds; a component ` +
-      `state the plan never handles; a growth statement the planned approach cannot meet. For each, quote ` +
-      `what the \`contract\` says, what the \`plan\` says, and the consequence in \`soWhat\`.\n` +
-      `Do NOT report wording differences, or detail the plan adds that the contract does not cover. An ` +
-      `empty list is the expected answer.\n\n` +
-      `Plan:\n${JSON.stringify(buildPart(plan), null, 2)}\n\n` + SO_WHAT_RULE + CONTEXT_DISCIPLINE,
-      { label: 'check-contract', phase: 'Plan', schema: CONTRACT_CHECK_SCHEMA, agentType: 'general-purpose', model: 'sonnet' }
-    )
-    if (!contract) noAnswer('check-contract')
-    contractDifferences = (contract && contract.differences) || []
-    if (contractDifferences.length) log(`${contractDifferences.length} difference(s) between the plan and the approved contract — reported at the gate`)
-  }
-
-  const planChars = JSON.stringify(buildPart(plan)).length
+  const planChars = JSON.stringify(plan).length
   if (planChars > PLAN_CHAR_BUDGET) log(`plan is ${planChars} characters, over the ${PLAN_CHAR_BUDGET} budget — reported at the gate`)
 
   // Fallback only (see `persist` in the args note): one cheap agent copies both results to disk.
@@ -1367,11 +996,6 @@ if (startFrom === 'implement') {
     // What the live check depends on. The user approves it now; the build call prepares it first.
     liveCheck: { mode: liveMode(research), needs: (research.verifyMethod && research.verifyMethod.needs) || [] },
     planSize: { chars: planChars, budget: PLAN_CHAR_BUDGET, over: planChars > PLAN_CHAR_BUDGET },
-    // Where the plan departs from the approved design contract (empty when there is no contract).
-    contractDifferences,
-    designPath: hasDesign() ? designPath : null,
-    // How the Architect proposes to divide the build. The user approves the split here.
-    batches: plan.batches || [],
     // What the plan assumed, and which of it survived contact with the code. `unverifiable` entries are
     // the ones worth the user's eye: the plan is proceeding on an assumption nobody could confirm here.
     claimChecks,
@@ -1394,43 +1018,11 @@ if (!planInline && !planFilePath) {
   throw new Error('feature-loop: approved.plan holds step titles only, so args.runDir must name the folder that holds plan.json')
 }
 
-// ── Batches: one call builds one slice of the plan ──────────────────────────
-// A large plan built in one pass gives the user one very large change to review, at the end, when
-// every later step already depends on the earliest one. So the Architect proposes batches, the user
-// approves the split at the plan gate, and the skill makes one call per batch: each is built,
-// verified and committed on its own, and the user reviews it while the next one is being built.
-// Step numbers stay the plan's own, so a comment on "step 4" means the same thing in every batch.
-const batch = (input.batch && Array.isArray(input.batch.steps) && input.batch.steps.length) ? input.batch : null
-if (batch) {
-  const bad = batch.steps.filter((n) => !Number.isInteger(n) || n < 1 || n > plan.steps.length)
-  if (bad.length) {
-    throw new Error(`feature-loop: args.batch names step(s) ${bad.join(', ')}, but the plan has steps 1 to ${plan.steps.length}`)
-  }
-}
-const inBatch = (i) => !batch || batch.steps.includes(i + 1)
-const batchSteps = plan.steps.filter((_, i) => inBatch(i))
-const lastBatch = !batch || batch.index >= batch.count
-const batchName = batch ? `batch ${batch.index} of ${batch.count}${batch.title ? ` ("${batch.title}")` : ``}` : ``
-const batchRule = !batch ? `` :
-  `\n\nThis call builds ${batchName}: ONLY the steps listed above. Steps in an earlier batch are already ` +
-  `built and committed — build on them, do not redo them. Steps not listed belong to a later batch: do ` +
-  `not start them, and leave the tree working without them.`
-// Review comments are the user's words. `revisions` rework what is already built; `forward` carries a
-// comment on an earlier batch into the work still to come.
-const rework = Array.isArray(input.revisions) && input.revisions.length > 0
-const forward = Array.isArray(input.forward) ? input.forward.filter(Boolean) : []
-const forwardBlock = !forward.length ? `` :
-  `\n\nThe user reviewed an earlier batch and asked for these changes in the work still to come. Where ` +
-  `one differs from the plan, the user's comment wins — and you record it as a \`deviation\` on the ` +
-  `change it shapes:\n${forward.map((f) => `- ${f}`).join('\n')}`
-const base = typeof input.base === 'string' && input.base ? input.base : null
-const baseNote = base ? ` This work started from ${base}: \`git diff ${base}\` shows exactly what it changed.` : ``
-
-const planBlock = `Plan summary: ${plan.summary}\n\nSteps${batch ? ` in this batch` : ``}:\n` + plan.steps.map((s, i) => !inBatch(i) ? null : planInline
+const planBlock = `Plan summary: ${plan.summary}\n\nSteps:\n` + plan.steps.map((s, i) => planInline
   ? `${i + 1}. ${s.title}\n   intent: ${s.intent}\n   files: ${(s.files || []).join(', ')}\n   guidance: ${(s.guidance || []).join(' | ') || '—'}\n` +
     `   reuse: ${(s.reuse || []).join(' | ') || '—'}\n   acceptance: ${(s.acceptance || []).join('; ')}`
   : `${i + 1}. ${s.title}\n   files: ${(s.files || []).join(', ')}`
-).filter(Boolean).join('\n') + batchRule + (planInline ? `` :
+).join('\n') + (planInline ? `` :
   `\n\nThe full plan — every step's intent, guidance, reuse and acceptance — is the JSON file ` +
   `${planFilePath}. Read that exact file before you start, and work from it.`)
 // Agents used to go hunting for a plan file that did not exist. Now there may be exactly one.
@@ -1461,7 +1053,7 @@ const reviewPanel = [
 
 // ── The loop: Implement → Refactor → (Verify ∥ Review) → Iterate ────────────
 let changedFiles = []
-let revisions = rework ? input.revisions : []   // critical/high fixes (or the user's review comments) fed into Implement
+let revisions = []                 // critical/high fixes fed into Implement
 const polish = []                  // medium/low revisions, batched for one closing pass
 const deferred = []                // recorded, not addressed
 const conflicts = []               // clash with requirements/plan → user decides
@@ -1477,33 +1069,10 @@ const collect = (r) => {
   if (r.escalations) escalations.push(...r.escalations)
   return r
 }
-// The change review the user reads is assembled here, from what each engineer reported about its own
-// work. A test reported twice keeps its latest entry.
-const changeLog = []
-const testLog = []
-const record = (r) => {
-  if (!r) return r
-  changeLog.push(...(r.changes || []))
-  for (const t of (r.tests || [])) {
-    const at = testLog.findIndex((x) => x.file === t.file && x.name === t.name)
-    if (at >= 0) testLog[at] = t; else testLog.push(t)
-  }
-  return r
-}
-// The standard for the record is in engineer.md; the schema makes every field a required answer.
-const CHANGE_RECORD_RULE =
-  `\n\nReturn the change record your instructions describe — the user reviews this work from it, not ` +
-  `from the diff: \`changes\`, one entry per purpose with its reason and any departure from the plan, ` +
-  `and \`tests\`, each with what it protects and your estimate of its value.`
-const hygienePath = (runDir && input.pluginRoot)
-  ? `${runDir}/hygiene${batch ? `-b${batch.index}` : ``}.json` : null
+const hygienePath = (runDir && input.pluginRoot) ? `${runDir}/hygiene.json` : null
 const refactorsApplied = []
 let hygiene = { ran: [], fixed: [], remaining: [] }
 let lastResults = []               // the newest per-criterion verdicts
-let notYet = []                    // criteria a later batch satisfies
-let growthChecks = []              // measured growth against the design contract's statements
-// The first pass over new work, as opposed to a pass that applies revisions to work already built.
-const firstBuild = () => iteration === 1 && !rework
 let iteration = 0
 let lastFindings = []
 let verifyPassed = false
@@ -1513,9 +1082,7 @@ let suiteGreen = null              // worktree fingerprint the full suite last p
 let impossibleCriteria = []   // criteria correct code can never satisfy — the target itself is wrong
 let environmentIssues = []    // the environment failed, not the code — no fix agent can help
 let ranLive = false           // some Verify exercised the running feature itself, not only its tests
-// A batch that is not the last one builds part of a feature, and part of a feature often cannot be
-// exercised live. The live check is owed once, by the batch that completes the plan.
-const liveRequired = liveMode(research) === 'required' && lastBatch
+const liveRequired = liveMode(research) === 'required'
 let reviewStale = false            // Verify applied fixes after Review read the tree
 // Rationale breadcrumb threaded forward so each fresh agent inherits the prior agent's key decisions
 // (its intent) WITHOUT inheriting its whole context — continuity of intent, not of tokens.
@@ -1576,7 +1143,7 @@ while (iteration < MAX_ITERATIONS) {
 
   // ── Implement ──
   phase('Implement')
-  const implPrompt = firstBuild()
+  const implPrompt = iteration === 1
     ? `Implement this plan in the CURRENT worktree, step by step, in one pass. Follow the plan's guidance exactly; ` +
       `write tests alongside the code. If a step's plan is wrong (file not shaped as ` +
       `described, pattern doesn't fit), set status="blocked" and explain — do NOT silently redesign.\n\n` +
@@ -1586,30 +1153,26 @@ while (iteration < MAX_ITERATIONS) {
       // CRAFT_RULE is deliberately NOT repeated here: this call runs as `masterdevs:engineer`, whose
       // definition states the same three standards in more depth. It stays in the Plan prompt because
       // the Architect has no equivalent section.
-      `Requirements:\n${research.requirements}\n\n` + designBlock() + planBlock + forwardBlock
+      `Requirements:\n${research.requirements}\n\n` + planBlock
     : `Apply ONLY these approved revisions to the existing implementation in the current worktree, then report ` +
       `changed files. Keep tests green. Stay in scope.` +
-      (rework && iteration === 1 ? ` They are the user's comments from reviewing this work: do what each ` +
-        `asks, and where one cannot be done as written, say so in \`notes\` — do not reinterpret it.` : ``) +
       `\n\nRevisions:\n${revisions.map((r) => `- ${r}`).join('\n')}\n\n` +
       `(Plan context)\n${planBlock}` + notesBlock()
   // No CONTEXT_DISCIPLINE here — engineer.md opens with the same rule. It stays on the general-purpose
   // calls (Research, Verify, the checks), which have no agent definition to carry it.
-  const implFull = implPrompt + CHANGE_RECORD_RULE + TEST_SCOPE_RULE + CHANNELS + (firstBuild()
-    ? progressRule(`implement:${iteration}`, 'step', batchSteps.map((st) => st.title))
+  const implFull = implPrompt + TEST_SCOPE_RULE + CHANNELS + (iteration === 1
+    ? progressRule(`implement:${iteration}`, 'step', plan.steps.map((st) => st.title))
     : progressRule(`implement:${iteration}`, 'fix', revisions))
-  const impl = record(collect(await agent(implFull, {
+  const impl = collect(await agent(implFull, {
     label: `implement:${iteration}`, phase: 'Implement',
     agentType: 'masterdevs:engineer', model: 'opus', schema: IMPLEMENT_SCHEMA,
-  })))
+  }))
   if (!impl) {
     noAnswer(`implement:${iteration}`)
     return stopNoAnswer(`implement:${iteration}`, { iteration, changedFiles, escalations, punted })
   }
   if (impl.status === 'blocked') {
     return { outcome: 'blocked', iteration, notes: impl.notes, escalations, punted, changedFiles,
-      batch: batch ? { index: batch.index, count: batch.count, title: batch.title || '' } : null,
-      changes: changeLog, tests: testLog,   // what landed before the dead end is still reviewable
       requirementsPath: reqPath, planPath: planFilePath }
   }
   changedFiles = merge(changedFiles, impl.changedFiles)
@@ -1641,7 +1204,7 @@ while (iteration < MAX_ITERATIONS) {
     // a tool is fast, repeatable, and already configured the way this repository wants.
     (input.pluginRoot
       ? `**Then run the repository's own tools — last, after your refactors.** From the worktree root:\n` +
-        `  node ${input.pluginRoot}/scripts/hygiene.mjs --fix --json` + (base ? ` --base ${base}` : ``) +
+        `  node ${input.pluginRoot}/scripts/hygiene.mjs --fix --json` +
         (hygienePath ? ` --out ${hygienePath}` : ``) + `\n` +
         `It runs this repository's configured lint, format, type and complexity tools on the changed ` +
         `files, applies only those tools' own safe fixes, and measures the changed functions. Report in ` +
@@ -1673,7 +1236,7 @@ while (iteration < MAX_ITERATIONS) {
     `any file, and do NOT run \`git stash\`/\`checkout\`/\`reset\`/\`clean\` or anything else that mutates the tree. ` +
     `You need no baseline comparison — judge the code as it stands. Report problems; someone else fixes them. ` +
     `One exception: the run log and repo notes named above live OUTSIDE the worktree — updating them is required.`
-  const fullVerify = firstBuild() || verifyGap
+  const fullVerify = iteration === 1 || verifyGap
   const verifyScope = fullVerify
     ? `Run the test suite, then exercise it LIVE per the verify method (boot the app, hit endpoints, run integration).`
     : `This code verified clean in an earlier round; only these revisions have landed since:\n` +
@@ -1701,17 +1264,6 @@ while (iteration < MAX_ITERATIONS) {
     `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
     `Verify method:\n${JSON.stringify(research.verifyMethod, null, 2)}\n\n` +
     liveNeedsBlock +
-    (lastBatch ? `` :
-      `This is ${batchName}: only part of the feature is built. A criterion that only a LATER batch can ` +
-      `satisfy goes in \`notYet\` with the reason — not in \`failures\`, and it does not make \`passed\` ` +
-      `false. Judge \`passed\` on the full suite, this batch's own acceptance, and every criterion the ` +
-      `batch can already reach. Steps in this batch: ${batchSteps.map((st) => st.title).join('; ')}.\n\n`) +
-    (hasDesign() && attempt === 0 && fullVerify ?
-      `The approved design contract (${designPath}) states under \`growth\` how each workflow's time ` +
-      `should grow with its data. Where this environment allows it, measure each one at two clearly ` +
-      `different data volumes and report under \`growth\` what you measured and whether the statement ` +
-      `\`holds\`. One that cannot be measured here is reported as not measured, with the reason — that is ` +
-      `not a failure. One that grows faster than stated IS a failure.\n\n` : ``) +
     `Changed files: ${changedFiles.join(', ')}\n` +
     `\`ranLive\` is true only when this pass exercised the running feature itself — the app, the endpoint, ` +
     `the job. Tests alone are not a live check` +
@@ -1725,8 +1277,8 @@ while (iteration < MAX_ITERATIONS) {
     `asks the user, which is the only thing that can resolve a wrong target.` +
     (attempt === 0 ? readOnlyRule : ``) + CONTEXT_DISCIPLINE
 
-  const reviewScope = firstBuild()
-    ? `Changed files: ${changedFiles.join(', ')}.${baseNote}`
+  const reviewScope = iteration === 1
+    ? `Changed files: ${changedFiles.join(', ')}.`
     : `An earlier round already reviewed this feature. Review ONLY what changed since then — these revisions:\n` +
       `${revisions.map((r) => `- ${r}`).join('\n')}\n` +
       `Use \`git diff\` to find them. Do not re-review code you are not shown to have changed.`
@@ -1735,8 +1287,6 @@ while (iteration < MAX_ITERATIONS) {
       `Review ONLY the new/changed code for this feature — security, performance, design/modularity, and ` +
       `correctness. ${reviewScope}\n` +
       `Requirements (context — and the vocabulary to write \`soWhat\` in):\n${research.requirements}\n` +
-      (hasDesign() ? `The user approved a design contract for this feature: ${designPath}. Code that ` +
-        `builds a different shape, flow or component state than the contract says is a finding.\n` : ``) +
       // The tool has already measured every changed function, so the reviewer's reading time goes to
       // the ones the numbers point at plus a sample — not to all of them, and not to none.
       (hygienePath ? `For the design and readability lens only: the changed functions have already been ` +
@@ -1763,7 +1313,6 @@ while (iteration < MAX_ITERATIONS) {
   lastFindings = concurrent.slice(1).flatMap((f) => f || [])
   verifyNeedsApproval = (verify && verify.needsApprovalFor) || []
   if (verify && verify.ranLive) ranLive = true
-  if (verify && (verify.growth || []).length) growthChecks = verify.growth
 
   // ── Verify's fix loop (serial — this one mutates, so it waits for Review) ──
   let vAttempt = 0
@@ -1777,13 +1326,13 @@ while (iteration < MAX_ITERATIONS) {
     reviewStale = true
     const justFixed = verify.failures || []
     log(`verify fix ${vAttempt}/${MAX_VERIFY_FIX} (${justFixed.length} failing)`)
-    const fix = record(collect(await agent(
+    const fix = collect(await agent(
       `Verification failed. Fix ONLY these failing behaviors in the current worktree, then report changed files. ` +
       `A fresh verification (which owns the full-suite gate) runs right after you return.\n\n` +
-      `Failures:\n${verify.failures.map((f) => `- ${f}`).join('\n')}\n\n${planBlock}` + notesBlock() + CHANGE_RECORD_RULE + TEST_SCOPE_RULE + CHANNELS +
+      `Failures:\n${verify.failures.map((f) => `- ${f}`).join('\n')}\n\n${planBlock}` + notesBlock() + TEST_SCOPE_RULE + CHANNELS +
       progressRule(`implement:${iteration}.fix${vAttempt}`, 'fix', verify.failures || []),
       { label: `implement:${iteration}.fix${vAttempt}`, phase: 'Verify', agentType: 'masterdevs:engineer', model: 'opus', schema: IMPLEMENT_SCHEMA }
-    )))
+    ))
     if (!fix) { noAnswer(`implement:${iteration}.fix${vAttempt}`); break }
     if (fix.status === 'blocked') break
     changedFiles = merge(changedFiles, fix.changedFiles)
@@ -1795,7 +1344,7 @@ while (iteration < MAX_ITERATIONS) {
     if (verify && verify.ranLive) ranLive = true
   }
   verifyPassed = !!(verify && verify.passed)
-  if (verify) { lastResults = verify.results || []; notYet = verify.notYet || [] }
+  if (verify) lastResults = verify.results || []
   if (verify && (verify.environment || []).length) {
     environmentIssues = verify.environment
     verifyPassed = false   // nothing was proven on an environment that could not run the check
@@ -1865,15 +1414,15 @@ let polishApplied = []
 let polishTouchedTree = false      // a polish agent that edited and THEN blocked still dirties the tree
 if (polish.length && !conflicts.length && !impossibleCriteria.length && !environmentIssues.length) {
   phase('Polish')
-  const pol = record(collect(await agent(
+  const pol = collect(await agent(
     `Apply ONLY these low-risk revisions to the existing implementation in the current worktree, then report ` +
     `changed files. They are advisory (medium/low severity) cleanups, already judged safe to apply unsupervised. ` +
     `Keep the tests you touch green, stay strictly in scope, and skip any revision that turns out to need a design ` +
     `change — list those in \`notes\` instead of forcing them. A regression net (which owns the full-suite gate) ` +
     `runs right after you return.\n\n` +
-    `Revisions:\n${polish.map((r) => `- ${r}`).join('\n')}\n\n(Plan context)\n${planBlock}` + notesBlock() + CHANGE_RECORD_RULE + TEST_SCOPE_RULE + CHANNELS,
+    `Revisions:\n${polish.map((r) => `- ${r}`).join('\n')}\n\n(Plan context)\n${planBlock}` + notesBlock() + TEST_SCOPE_RULE + CHANNELS,
     { label: 'polish', phase: 'Polish', agentType: 'masterdevs:engineer', model: 'sonnet', schema: IMPLEMENT_SCHEMA }
-  )))
+  ))
   if (!pol) noAnswer('polish')
   if (pol) {
     polishTouchedTree = (pol.changedFiles || []).length > 0
@@ -1946,47 +1495,13 @@ const liveProven = !liveRequired || ranLive
 const clean = verifyPassed && unresolvedBlocking.length === 0 && conflicts.length === 0
   && impossibleCriteria.length === 0 && environmentIssues.length === 0 && agentFailures.length === 0
 
-// ── Commit a verified batch ─────────────────────────────────────────────────
-// Only on request, and only when the work is clean: the next batch builds on this commit, so a batch
-// that still needs the user is left uncommitted for them to look at. Always a NEW commit — a rework
-// of a reviewed batch lands on top of it, so the review history stays readable.
-let commit = null
-if (input.commit && clean) {
-  phase('Polish')
-  commit = await agent(
-    `Commit this finished, verified work in the current worktree as ONE new commit.\n\n` +
-    `Stage exactly the files this work changed — check \`git status\` against this list, and stage ` +
-    `nothing else:\n${changedFiles.map((f) => `- ${f}`).join('\n')}\n\n` +
-    `Write the message the way this repository writes them: read its contribution rules and the recent ` +
-    `\`git log\` first. The subject says in plain words what the user gets; the body lists the purposes ` +
-    `below, one line each.\n` +
-    (batch ? `This is ${batchName} of a larger feature.\n` : ``) +
-    `Purposes:\n${changeLog.map((c) => `- ${c.purpose}`).join('\n') || `- ${plan.summary}`}\n\n` +
-    `Do NOT amend, rebase, push, or skip hooks. If a commit hook fails or there is nothing to commit, ` +
-    `make no commit: return an empty \`sha\` and say why in \`problem\`. Otherwise return the new ` +
-    `commit's \`sha\` and \`message\`, with \`problem\` empty.`,
-    { label: 'commit', phase: 'Polish', agentType: 'general-purpose', model: 'sonnet', schema: COMMIT_SCHEMA }
-  )
-  if (!commit) noAnswer('commit')
-  else if (!commit.sha) log(`the batch was not committed: ${commit.problem}`)
-}
-
 return {
   outcome: !clean ? 'needs-attention' : (liveProven ? 'passed' : 'not-proven'),
   iterations: iteration,
-  batch: batch ? { index: batch.index, count: batch.count, title: batch.title || '' } : null,
-  rework,                     // true: this call applied the user's review comments to built work
-  // The change review is rendered from these.
-  changes: changeLog,         // what was changed, by purpose, with the reason and any departure from the plan
-  tests: testLog,             // each test, what it protects, and the engineer's estimate of its worth
   results: lastResults,       // the newest verdict per success criterion
-  notYet,                     // criteria a later batch satisfies — not judged in this one
   refactors: refactorsApplied,
   hygiene,                    // what the repository's own tools ran, fixed, and still report
   hygienePath,
-  growthChecks,               // measured growth against the design contract's statements
-  commit,                     // {sha, message, problem} when a commit was requested and the work is clean
-  base,
   changedFiles,
   verifyPassed,
   liveProven,                 // false: the suite may be green, but the running feature was never exercised

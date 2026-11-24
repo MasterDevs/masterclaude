@@ -89,8 +89,8 @@ export function slim(d) {
 // with, and the record says it was inferred.
 // ('refine' is the name the first step had before it was named Research: an older run starts with it.)
 const FIRST_LABELS = new Set(['research', 'refine', 'load-approved', 'roster', 'implement:1',
-  // A run that resumes at the plan or the contract, and a build that first prepares its live check.
-  'load-requirements', 'design:revised', 'prepare-live-check'])
+  // A run that resumes at the plan, and a build that first prepares its live check.
+  'load-requirements', 'prepare-live-check'])
 // A run that resumes at the plan starts with `plan`, a label any workflow might use — so it counts
 // only together with the criteria check the loop always starts beside it.
 const startsLikeTheLoop = (list) => list.length > 0 && (FIRST_LABELS.has(list[0].label) ||

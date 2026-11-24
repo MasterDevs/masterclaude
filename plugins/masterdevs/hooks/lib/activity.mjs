@@ -20,26 +20,3 @@ export function progressOf(tool, input = {}) {
   if (step < 1 || step > of || !title) return null
   return { kind: m[1].toLowerCase(), step, of, title }
 }
-
-// The review page the session just published: the document that now waits for the person. Only a page
-// that review-page.mjs wrote is accepted (its file name says which document it is), and only an artifact
-// link is kept, so nothing else from the call can reach the drawing. `review/review.html` is the one
-// document a worktree has for all its reviews: it holds every design, plan and batch as a tab.
-const REVIEW_FILE = /(?:^|\/)(?:review-(design|plan|changes)(?:-b(\d{1,3}))?|review\/(review))\.html$/
-const ARTIFACT_URL = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]{1,64}/
-export function reviewOf(tool, input = {}, answer = {}) {
-  if (clean(tool) !== 'Artifact' || (input?.action && input.action !== 'publish') || input?.asset) return null
-  const m = REVIEW_FILE.exec(String(input?.file_path || ''))
-  if (!m || !answer || answer.isError || answer.deny) return null
-  const record = typeof answer.result?.url === 'string' ? answer.result.url : ''
-  const url = (ARTIFACT_URL.exec(record) || ARTIFACT_URL.exec(String(answer.text || '')) || [])[0]
-  if (!url) return null
-  return { url, kind: m[1] || 'document', batch: m[2] ? Number(m[2]) : null }
-}
-
-export function reviewLabel(review) {
-  if (review?.kind === 'document') return 'Open the review document'
-  if (review?.kind === 'design') return 'Review the design contract'
-  if (review?.kind === 'plan') return 'Review the plan'
-  return review?.batch ? `Review batch ${review.batch}` : 'Review the changes'
-}

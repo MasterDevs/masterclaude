@@ -79,7 +79,6 @@ scenario('a killed run shows nobody live and freezes its time', () => {
 scenario('process status and outcome stay separate', () => {
   assert.equal(lifecycle({ status: 'completed', result: { outcome: 'awaiting-plan-approval' } }).text, 'plan ready — waiting for your approval')
   assert.equal(lifecycle({ status: 'completed', result: { outcome: 'needs-attention' } }).text, 'finished — needs your attention')
-  assert.equal(lifecycle({ status: 'completed', result: { outcome: 'awaiting-design-approval' } }).text, 'design contract ready — waiting for your approval')
   assert.equal(lifecycle({ status: 'completed', result: { outcome: 'not-proven' } }).text, 'finished — tests pass, the running feature was not checked')
   assert.equal(lifecycle({ status: 'completed', result: null }).text, 'finished — outcome not recorded')
   assert.equal(lifecycle({ status: 'failed' }).terminal, true)
@@ -99,7 +98,6 @@ scenario('possible next stages, conditional ones marked, no percent', () => {
   const building = summarize(run({ agents: [agent({ label: 'implement:1', phaseTitle: 'Implement' })] }), T0)
   assert.deepEqual(building.next, ['Refactor', 'Verify ∥ Review', 'Iterate', 'another round (only if blocking findings)', 'Polish (if needed)'])
   assert.deepEqual(nextStages({ status: 'completed', result: { outcome: 'awaiting-plan-approval' } }, 'Plan')[0], 'your approval')
-  assert.deepEqual(nextStages({ status: 'completed', result: { outcome: 'awaiting-design-approval' } }, 'Plan'), ['your approval', 'Plan', 'your approval'])
   const text = JSON.stringify(building)
   assert.ok(!/%|percent|eta\b/i.test(text.replace(/"next":\[[^\]]*\]/, '')))
 })
@@ -310,18 +308,16 @@ scenario('a journal is only a masterdevs run when launched as one, or when it st
   assert.equal(journalRecord('wf_x', planOnly, files), null)
   const planResume = planOnly + journal({ type: 'started', key: 'k2', agentId: 'y', label: 'check-criteria', phase: 'Plan' })
   assert.equal(journalRecord('wf_x', planResume, files).inferred, true)
-  for (const label of ['load-requirements', 'design:revised', 'prepare-live-check']) {
+  for (const label of ['load-requirements', 'prepare-live-check']) {
     const first = journal({ type: 'started', key: 'k', agentId: 'x', label, phase: 'Plan' })
     assert.equal(journalRecord('wf_x', first, files).inferred, true, `${label} starts a masterdevs run`)
   }
 })
 
 scenario('the new agents carry a role the pane can name', () => {
-  assert.equal(roleOf('design'), 'ARCHITECT')
-  assert.equal(roleOf('design:revised (retry 1)'), 'ARCHITECT')
-  assert.equal(roleOf('check-contract'), 'CONTRACT CHECK')
+  assert.equal(roleOf('research'), 'RESEARCHER')
+  assert.equal(roleOf('plan:revised (retry 1)'), 'ARCHITECT')
   assert.equal(roleOf('prepare-live-check'), 'LIVE CHECK SETUP')
-  assert.equal(roleOf('commit'), 'COMMIT')
 })
 
 scenario('a build that was not proven live still teaches the ETA how long a build takes', () => {

@@ -22,7 +22,7 @@ const result = (agentId, r) => ({ type: 'result', agentId, result: r })
 const failed = (agentId) => ({ type: 'failed', agentId })
 
 const REQ = { requirements: 'Ctrl+D opens a dialog', researchNotes: 'long notes', successCriteria: [{ name: 'opens', kind: 'happy', check: 'press it' }],
-  verifyMethod: { approach: 'unit', liveCheck: 'none' }, contractSurfaces: ['ui'],
+  verifyMethod: { approach: 'unit', liveCheck: 'none' },
   openQuestions: [{ question: 'which key?', blocksPlan: true }, { question: 'which color?', blocksPlan: false }] }
 const PLAN = { summary: 'add a dialog', steps: [{ title: 'Add listener', intent: 'x', files: ['a.ts'], guidance: ['g'] }, { title: 'Add dialog', files: ['b.tsx'] }] }
 
@@ -87,7 +87,7 @@ scenario('a later null result does not replace an earlier success', () => {
 })
 
 scenario('changesFrom keeps only contract fields', () => {
-  assert.deepEqual(changesFrom({ outcome: 'passed', debug: 1, commit: null }), { outcome: 'passed', commit: null })
+  assert.deepEqual(changesFrom({ outcome: 'passed', debug: 1, results: null }), { outcome: 'passed', results: null })
 })
 
 // ── CLI: extract ────────────────────────────────────────────────────────────
@@ -99,7 +99,7 @@ scenario('a plan with no steps is reported invalid and not written', () => {
   assert.match(r.json.invalid[0].reason, /steps/)
   assert.ok(!fs.existsSync(path.join(f.runDir, 'plan.json')))
   assert.ok(fs.existsSync(path.join(f.runDir, 'requirements.json')))
-  assert.deepEqual(r.json.missing, ['design'])
+  assert.deepEqual(r.json.missing, [])
 })
 
 scenario('a journal with only plan agents leaves an existing requirements.json byte-identical', () => {
@@ -110,7 +110,7 @@ scenario('a journal with only plan agents leaves an existing requirements.json b
   const r = extract(f)
   assert.equal(r.code, 0, r.err)
   assert.equal(fs.readFileSync(path.join(f.runDir, 'requirements.json'), 'utf8'), handEdited)
-  assert.deepEqual(r.json.missing, ['requirements', 'design'])
+  assert.deepEqual(r.json.missing, ['requirements'])
   const text = fs.readFileSync(path.join(f.runDir, 'plan.json'), 'utf8')
   assert.equal(text, JSON.stringify(PLAN, null, 2) + '\n')
 })
@@ -142,17 +142,17 @@ scenario('gate.json is written for awaiting-plan-approval and carries timing fro
   assert.ok(r.json.written.includes(path.join(path.resolve(f.runDir), 'gate.json')))
 })
 
-scenario('a build result with batch.index 2 writes changes-b2.json with only contract fields', () => {
-  const build = { outcome: 'passed', batch: { index: 2, count: 3, title: 'b' }, changes: [], verifyPassed: true, internalNotes: 'drop me' }
+scenario('a build result writes changes.json with only contract fields', () => {
+  const build = { outcome: 'passed', changedFiles: ['a.ts'], verifyPassed: true, internalNotes: 'drop me' }
   const f = fixture({ journalText: journal(started('a1', 'implement:1', 'Implement'), result('a1', { status: 'done' })), final: { result: build, args: {} } })
   const r = extract(f)
   assert.equal(r.code, 0, r.err)
-  assert.deepEqual(read(path.join(f.runDir, 'changes-b2.json')), { outcome: 'passed', batch: build.batch, changes: [], verifyPassed: true })
-  assert.ok(!fs.existsSync(path.join(f.runDir, 'changes.json')))
-  assert.deepEqual(r.json.missing, ['requirements', 'design', 'plan'])
+  assert.deepEqual(read(path.join(f.runDir, 'changes.json')), { outcome: 'passed', verifyPassed: true, changedFiles: ['a.ts'] })
+  assert.ok(!fs.existsSync(path.join(f.runDir, 'gate.json')))
+  assert.deepEqual(r.json.missing, ['requirements', 'plan'])
 })
 
-scenario('a stop before the build began is written to gate.json, not to a change review', () => {
+scenario('a stop before the build began is written to gate.json, not to changes.json', () => {
   const stopped = { outcome: 'error', reason: 'no-answer', failedAgent: 'plan', notes: 'plan got no answer' }
   const f = fixture({ journalText: journal(started('a1', 'research'), result('a1', REQ)), final: { result: stopped, args: {} } })
   const r = extract(f)
@@ -188,11 +188,11 @@ scenario('the run is found in a second project/session directory', () => {
 })
 
 // ── CLI: manifest ───────────────────────────────────────────────────────────
-scenario('--manifest is one line, omits researchNotes, keeps step title and files, drops blocking questions, design null', () => {
+scenario('--manifest is one line, omits researchNotes, keeps step title and files, drops blocking questions', () => {
   const dir = path.join(ROOT, `case${++n}`, 'run')
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'requirements.json'), JSON.stringify(REQ, null, 2))
-  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify({ ...PLAN, batches: [{ title: 'one', steps: [1, 2], why: 'w' }] }, null, 2))
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(PLAN, null, 2))
   const r = cli('--manifest', '--run-dir', dir)
   assert.equal(r.code, 0, r.err)
   assert.equal(r.out.trim().split('\n').length, 1)
@@ -200,12 +200,9 @@ scenario('--manifest is one line, omits researchNotes, keeps step title and file
   assert.ok(!('researchNotes' in m.research))
   assert.deepEqual(m.research.openQuestions.map((q) => q.question), ['which color?'])
   assert.deepEqual(m.plan.steps, [{ title: 'Add listener', files: ['a.ts'] }, { title: 'Add dialog', files: ['b.tsx'] }])
-  assert.deepEqual(m.plan.batches, [{ title: 'one', steps: [1, 2], why: 'w' }])
   assert.equal(m.plan.path, path.join(path.resolve(dir), 'plan.json'))
-  assert.equal(m.design, null)
-  const withDesign = manifestFrom({ requirements: REQ, design: { sections: [{ kind: 'api' }, { kind: 'query' }, { kind: 'api' }] }, plan: PLAN }, dir)
-  assert.deepEqual(withDesign.design.kinds, ['api', 'query'])
-  assert.deepEqual(withDesign.plan.batches, [])
+  assert.deepEqual(Object.keys(m), ['research', 'plan'])
+  assert.deepEqual(Object.keys(manifestFrom({ requirements: REQ, plan: PLAN }, dir).plan), ['path', 'summary', 'steps'])
 })
 
 scenario('--manifest exits 2 on a hand-broken plan.json, naming the file and the parse position', () => {

@@ -40,16 +40,13 @@ jobs:
       - name: Gold lane checks
         run: node scripts/gold-checks.mjs
 
-      # The status pane, the saved run documents, the review page and the repository-tools runner are
-      # each a script a user runs with no model in the loop, so each has its own model-free suite.
+      # The status pane, the saved run documents and the repository-tools runner are each a script a
+      # user runs with no model in the loop, so each has its own model-free suite.
       - name: Status pane scenarios
         run: node scripts/run-status-scenarios.mjs
 
       - name: Run document scenarios
         run: node scripts/run-artifacts-scenarios.mjs
-
-      - name: Review page scenarios
-        run: node scripts/review-page-scenarios.mjs
 
       - name: Hygiene scenarios
         run: node scripts/hygiene-scenarios.mjs

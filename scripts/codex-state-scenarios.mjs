@@ -148,7 +148,7 @@ try {
     }
 
     const shared = [...portable('masterdevs'), ...sharedSeeds(claudeSeeds)]
-    assert.equal(shared.length, 25,
+    assert.equal(shared.length, 24,
       'the shared list changed size — confirm the new file belongs in it, then update this count')
     for (const relative of shared) {
       const claude = fs.readFileSync(path.join(ROOT, 'plugins/masterdevs', relative))
@@ -400,7 +400,7 @@ try {
     assert.equal(initialized.phase, 'Interview')
     assert.ok(path.isAbsolute(initialized.runDir))
     assert.equal(initialized.requirementsPath, path.join(initialized.runDir, 'requirements.json'))
-    assert.equal(initialized.designPath, path.join(initialized.runDir, 'design.json'))
+    assert.equal(initialized.designPath, undefined)
     assert.equal(initialized.planPath, path.join(initialized.runDir, 'plan.json'))
     assert.ok(fs.existsSync(path.join(initialized.runDir, 'run.json')))
     assert.equal(initialized.events.length, 1)
