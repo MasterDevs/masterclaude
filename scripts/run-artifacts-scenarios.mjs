@@ -203,6 +203,9 @@ scenario('--manifest is one line, omits researchNotes, keeps step title and file
   assert.equal(m.plan.path, path.join(path.resolve(dir), 'plan.json'))
   assert.deepEqual(Object.keys(m), ['research', 'plan'])
   assert.deepEqual(Object.keys(manifestFrom({ requirements: REQ, plan: PLAN }, dir).plan), ['path', 'summary', 'steps'])
+  const pins = [{ id: 'cursor-pagination', version: 2, use: 'list endpoint', deviation: '' }]
+  assert.deepEqual(manifestFrom({ requirements: REQ, plan: { ...PLAN, patterns: pins } }, dir).plan.patterns, pins,
+    'pinned pattern versions reach the build agents')
 })
 
 scenario('--manifest exits 2 on a hand-broken plan.json, naming the file and the parse position', () => {

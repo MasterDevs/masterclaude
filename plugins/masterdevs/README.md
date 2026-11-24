@@ -186,9 +186,9 @@ Agents share a knowledge base — per-domain **pattern catalogs** (detection rec
 - **Shipped seeds** live read-only in the plugin and are versioned. On update they **merge** into your data, never clobber.
 - **Learned state** lives in `~/.claude/plugins/data/masterdevs/` and survives updates.
 
-New patterns and lessons are **staged as candidates** with provenance. They only become promoted (loaded by agents) via recurrence ≥2 **or** your confirmation through `/masterdevs:playbook`. Ungated promotion is treated as a security-relevant action — a bad lesson would inject into every future agent.
+New patterns and lessons are **staged as candidates** with provenance. They only become promoted (loaded by agents) when you approve them in `/masterdevs:playbook`. Ungated promotion is treated as a security-relevant action — a bad lesson would inject into every future agent.
 
-The `recurrence ≥2` half runs automatically at the start of every feature (`scripts/playbook.mjs --promote`, deterministic, no models), so **what one run learns, the next run knows.** It had to be built: for weeks that rule was policy with no code behind it, and 229 candidates accumulated — 16 already past the bar — while every promoted file still held its empty seed header and every agent started from zero. Learned entries land in a `## Learned` section, separate from the shipped taxonomy.
+A candidate seen twice or more, or behind a reported bug, is **proposed**: each feature run says how many wait for you, and `/masterdevs:playbook` shows them first. Recurrence is evidence, not approval — agents repeating something does not make it right — so `scripts/playbook.mjs --promote` moves only the entries you name (`--only "<title>"`). Learned entries land in a `## Learned` section, separate from the shipped taxonomy.
 
 ### The gold lane (curated examples)
 

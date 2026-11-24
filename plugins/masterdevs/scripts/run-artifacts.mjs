@@ -125,6 +125,8 @@ export function manifestFrom({ requirements, plan }, runDir) {
         title: isObj(s) && typeof s.title === 'string' ? s.title : '',
         files: isObj(s) && Array.isArray(s.files) ? s.files : [],
       })),
+      // Approved patterns pinned at their versions: small, and every build agent needs them.
+      ...(Array.isArray(plan.patterns) && plan.patterns.length ? { patterns: plan.patterns } : {}),
     }
   }
   return { research, plan: p }

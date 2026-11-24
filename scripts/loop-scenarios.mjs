@@ -1488,6 +1488,70 @@ scenarios.push(
 )
 
 
+// ── approved patterns (on when the repository's harness config turns on `patterns`) ──
+const PINS = [{ id: 'cursor-pagination', version: 2, use: 'the order list endpoint', deviation: '' },
+  { id: 'bulk-export', version: 1, use: 'the finance export', deviation: 'offset paging for the one-off export' }]
+const PARGS = { brief: 'b', playbookDir: '/pb', runDir: '/run', pluginRoot: '/plugin', capabilities: { patterns: true } }
+const planCall = (plan) => (l) => (l === 'research' ? RESEARCH : l === 'plan' ? plan : l.startsWith('verify-plan') ? claimsOk : null)
+const PBUILD = { ...LOOP_ARGS, pluginRoot: '/plugin', approved: { research: RESEARCH, plan: { ...PLAN, patterns: PINS } } }
+const noPatterns = (prompts) => Object.values(prompts).every((p) => !p.includes('patterns.mjs'))
+
+scenarios.push(
+  {
+    name: 'patterns off — no agent hears of patterns, and the plan gate has no patterns field',
+    args: { ...PARGS, capabilities: {} },
+    responder: planCall(PLAN),
+    expect: ({ result, prompts }) => [
+      [result.outcome === 'awaiting-plan-approval', `got ${result.outcome}`],
+      [noPatterns(prompts), 'with the flag off no prompt names the pattern script'],
+      [result.patterns === undefined, 'the gate carries no patterns field'],
+    ],
+  },
+  {
+    name: 'patterns on — the Architect matches and pins, and a deviation reaches the plan gate',
+    args: PARGS,
+    responder: planCall({ ...PLAN, patterns: PINS }),
+    expect: ({ result, prompts }) => [
+      [prompts.plan.includes('node /plugin/scripts/patterns.mjs match'), 'the Architect is given the match command'],
+      [/outranks the Playbook catalog/.test(prompts.plan), 'an approved repository pattern outranks the generic catalog'],
+      [/`deviation`/.test(prompts.plan) && /a person decides it at the plan gate/.test(prompts.plan), 'departures go to the person'],
+      [/not a reason to add structure/.test(prompts.plan), 'a pattern never justifies architecture the work does not need'],
+      [result.patterns.length === 2 && result.patterns[1].deviation.startsWith('offset'), 'the pinned deviation reaches the gate'],
+    ],
+  },
+  {
+    name: 'patterns on without pluginRoot — treated as off, since the script cannot be named',
+    args: { ...PARGS, pluginRoot: undefined },
+    responder: planCall(PLAN),
+    expect: ({ result, prompts }) => [
+      [noPatterns(prompts), 'no prompt names a script it cannot find'],
+      [result.patterns === undefined, 'the gate carries no patterns field'],
+    ],
+  },
+  {
+    name: 'patterns on — the build hears each pin and its approved deviation; review and quality check against them',
+    args: { ...PBUILD, capabilities: { patterns: true, quality: true } },
+    responder: quality({ evaluate: () => qeval([]) }),
+    expect: ({ result, prompts }) => [
+      [/cursor-pagination v2: the order list endpoint/.test(prompts['implement:1']), 'the engineer sees the pinned version'],
+      [/approved deviation: offset paging/.test(prompts['implement:1']), 'and the deviation the person approved'],
+      [/departure the plan does not list goes in your notes/.test(prompts['implement:1']), 'an unlisted departure is recorded'],
+      [/Cite the pattern id and constraint id/.test(prompts['review:reviewer:1']), 'the reviewer cites pattern ids'],
+      [/Cite the pattern id and constraint id/.test(prompts['quality:evaluate:1']), 'so does the quality evaluator'],
+      [result.outcome === 'passed', `got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'patterns off — a plan that carries pins changes nothing in the build',
+    args: PBUILD,
+    responder: qbuild,
+    expect: ({ result, prompts }) => [
+      [noPatterns(prompts) && !prompts['implement:1'].includes('cursor-pagination'), 'no pattern text reaches the build'],
+      [result.outcome === 'passed', `got ${result.outcome}`],
+    ],
+  },
+)
+
 // ── runner ──────────────────────────────────────────────────────────────────
 let failed = 0
 for (const s of scenarios) {

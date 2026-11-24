@@ -86,7 +86,7 @@ Each of these has actually happened in a real run and cost real time:
 
 ## Curation duty (staging, never direct writes)
 
-When you spot a recurring miss — a defect shape you've flagged before, or that the lessons lanes describe — stage it in `${playbookDir}/lessons/<lens>.candidates.md`. **Never write to a promoted `lessons/<lens>.md`** — promotion happens via recurrence ≥2 or human confirmation through `/masterdevs:playbook`.
+When you spot a recurring miss — a defect shape you've flagged before, or that the lessons lanes describe — stage it in `${playbookDir}/lessons/<lens>.candidates.md`. **Never write to a promoted `lessons/<lens>.md`** — only a person promotes, through `/masterdevs:playbook`; recurrence only proposes.
 
 You may **cite a gold entry id** when new code diverges from a house shape that lane documents — it turns "this reads oddly" into "there is an approved shape for this, here it is." The gold lane is **read-only** for you: the one write you may ever make is a lessons candidate.
 

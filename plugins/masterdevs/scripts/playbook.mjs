@@ -1,21 +1,19 @@
 #!/usr/bin/env node
 // Close the Playbook's learning loop.
 //
-// Agents stage what they learn as CANDIDATES; only promoted entries are loaded by future agents. The
-// shipped policy — printed in every promoted file's own header — is:
+// Agents stage what they learn as CANDIDATES; only promoted entries are loaded by future agents.
+// Nothing reaches an agent without a person's yes. How often something was seen is evidence, not
+// approval: a candidate seen twice or more is listed as PROPOSED, so the person looks at those first,
+// and only the entries a person names are promoted.
 //
-//     Promotion gate: recurrence >=2 OR human confirmation via /masterdevs:playbook
+// (This once promoted every candidate seen twice on its own. That filled the lanes agents load with
+// whatever agents repeated — which is not the same as what is right.)
 //
-// Only the second half was ever built. The first half was policy with no code behind it, so nothing
-// was ever promoted automatically: 229 candidates accumulated across weeks of runs, 15 of them already
-// past the recurrence bar (one marked "Seen 9x"), and every promoted file still held its empty seed
-// header. Every agent started as ignorant as the first one.
-//
-//   node playbook.mjs --status            # what is staged, what is eligible, what is promoted
-//   node playbook.mjs --promote           # promote everything at recurrence >= threshold
-//   node playbook.mjs --promote --dry-run # show exactly what that would do, change nothing
-//   node playbook.mjs --dedupe            # merge near-identical candidates, summing their counts
-//   node playbook.mjs --threshold 3       # raise the bar (default 2, matching the shipped policy)
+//   node playbook.mjs --status                              # staged, proposed, promoted; names the proposed
+//   node playbook.mjs --promote --only "<title>" [--only …] # promote exactly the entries a person approved
+//   node playbook.mjs --promote --only "<title>" --dry-run  # show what that would do, change nothing
+//   node playbook.mjs --dedupe                              # merge near-identical candidates, summing their counts
+//   node playbook.mjs --threshold 3                         # raise the bar for "proposed" (default 2)
 //
 // And one more way in, for the strongest evidence there is — a bug that got past every step and
 // reached the user:
@@ -25,15 +23,14 @@
 //
 // It appends one line to `escapes.jsonl`, so `--status` can show which step lets bugs through, and
 // with --lesson it stages that lesson (or adds the sighting to one already staged). A lesson a bug
-// escaped past does not wait for a second sighting: the person recording it has confirmed it, which
-// is the other half of the gate, so the next `--promote` loads it into every later run.
+// escaped past does not wait for a second sighting: it is proposed at once, for a person to approve.
 //
 // Deterministic and free — no models. Safe to run at the start of every feature, which is the point:
 // what one run learns, the next run knows.
 //
 // WHY A SCRIPT AND NOT AN AGENT: promotion decides what gets injected into every future agent's
-// context. That deserves a mechanism you can read, diff, and re-run — not a judgment call that varies
-// per invocation. Genuinely ambiguous merges are left for `/masterdevs:playbook`, where a human looks.
+// context. The person decides what; this script does the moving the same way every time.
+// Genuinely ambiguous merges are left for `/masterdevs:playbook`, where a human looks.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -50,6 +47,8 @@ const valueOf = (flag) => {
   const v = i === -1 ? undefined : argv[i + 1]
   return typeof v === 'string' && !v.startsWith('--') ? v.trim() : ''
 }
+// Every `--only "<title>"`: the entries a person approved, by their exact staged title.
+const only = new Set(argv.flatMap((a, i) => (a === '--only' && argv[i + 1] && !argv[i + 1].startsWith('--') ? [argv[i + 1].trim()] : [])))
 const dirArg = argv.includes('--playbook-dir') ? argv[argv.indexOf('--playbook-dir') + 1] : null
 const PLAYBOOK = dirArg || path.join(os.homedir(), '.claude/plugins/data/masterdevs-masterclaude/playbook')
 
@@ -108,8 +107,8 @@ const recurrenceOf = (entry) => {
   const marks = [...blob.matchAll(/Seen\s+(\d+)\s*x/gi)].map((m) => parseInt(m[1], 10))
   const provenanceLines = (blob.match(/^\s*[-*]?\s*\**Provenance/gim) || []).length
   const sightingLines = (blob.match(/\d+(?:st|nd|rd|th)\s+sighting/gi) || []).length
-  // A bug that reached the user is recorded by a person, with the lesson they confirmed. That is the
-  // gate's other half (human confirmation), so it qualifies without waiting for a second sighting.
+  // A bug that reached the user is the strongest evidence there is, so its lesson is proposed without
+  // waiting for a second sighting. Promoting it is still a person's call.
   const escaped = ESCAPED_MARK.test(entry.body) ? THRESHOLD : 0
   return Math.max(1, ...marks, provenanceLines, sightingLines, escaped)
 }
@@ -192,6 +191,15 @@ if (fs.existsSync(patternsDir)) {
 }
 lanes.sort((a, b) => a.name.localeCompare(b.name))
 
+// A promotion names what a person approved. Check every name before anything is written, so a typo
+// promotes nothing rather than half of what was meant.
+if (has('--promote')) {
+  if (!only.size) fail('--promote needs --only "<title>" for each entry a person approved — run --status to see the proposed ones')
+  const staged = new Set(lanes.flatMap((l) => parseCandidates(l.candidates).entries.map((e) => e.title)))
+  const unknown = [...only].filter((t) => !staged.has(t))
+  if (unknown.length) fail(`not staged: ${unknown.map((t) => `"${t}"`).join(', ')} — use the exact title --status prints`)
+}
+
 // ── Rendering a promoted entry ─────────────────────────────────────────────
 // Pattern catalogs are markdown TABLES; candidates carry the exact columns as labelled bullets, so the
 // row is assembled mechanically. A candidate missing them is not silently mangled — it is reported as
@@ -228,28 +236,33 @@ const dedupe = (entries) => {
   return { kept, merges }
 }
 
-let totalStaged = 0, totalEligible = 0, totalPromoted = 0, totalMerged = 0
+let totalStaged = 0, totalProposed = 0, totalPromoted = 0, totalMerged = 0
+const proposedTitles = []
 const report = []
 
 for (const lane of lanes) {
   const { header, entries } = parseCandidates(lane.candidates)
-  if (!entries.length) { report.push({ lane: lane.name, staged: 0, eligible: 0, promoted: 0, merged: 0 }); continue }
+  if (!entries.length) { report.push({ lane: lane.name, staged: 0, proposed: 0, promoted: 0, merged: 0 }); continue }
 
   const { kept, merges } = (has('--dedupe') || has('--promote')) ? dedupe(entries) : { kept: entries, merges: [] }
   // Merging is itself evidence of recurrence: the same lesson written twice IS two sightings.
   const scored = kept.map((e) => ({ ...e, recurrence: Math.max(recurrenceOf(e), e.merged || 1) }))
-  const eligible = scored.filter((e) => e.recurrence >= THRESHOLD)
+  const proposed = scored.filter((e) => e.recurrence >= THRESHOLD)
+  // A name may be one that dedupe merged into another entry: the entry that absorbed it is the one meant.
+  const named = (e) => only.has(e.title) || merges.some(([keep, gone]) => keep === e.title && only.has(gone))
+  const approved = has('--promote') ? scored.filter(named) : []
 
   totalStaged += entries.length
-  totalEligible += eligible.length
+  totalProposed += proposed.length
   totalMerged += merges.length
+  proposedTitles.push(...proposed.map((e) => `${lane.name}: ${e.title} (seen ${e.recurrence}x)`))
 
   let promotedNow = 0, unpromotable = []
-  if (has('--promote') && eligible.length) {
+  if (approved.length) {
     let promotedText = fs.existsSync(lane.promoted) ? fs.readFileSync(lane.promoted, 'utf8') : ''
     promotedText = promotedText.replace(/^\[seed v\d+ — empty\]\s*$/m, '').replace(/\s+$/, '')
     const additions = []
-    for (const e of eligible) {
+    for (const e of approved) {
       if (lane.kind === 'pattern') {
         const row = asTableRow(e)
         if (!row) { unpromotable.push(e.title); continue }
@@ -280,7 +293,7 @@ for (const lane of lanes) {
     }
     // Promoted entries leave the candidate file. Unpromotable ones stay staged with everything else,
     // so a human can still see and settle them.
-    const promotedTitles = new Set(eligible.filter((e) => !unpromotable.includes(e.title)).map((e) => e.title))
+    const promotedTitles = new Set(approved.filter((e) => !unpromotable.includes(e.title)).map((e) => e.title))
     const remaining = scored.filter((e) => !promotedTitles.has(e.title))
     writeFile(lane.candidates, `${header}\n${remaining.map((e) => `## ${e.title}\n${e.body}`).join('\n\n')}\n`)
   } else if (has('--dedupe') && merges.length) {
@@ -288,28 +301,28 @@ for (const lane of lanes) {
   }
 
   totalPromoted += promotedNow
-  report.push({ lane: lane.name, staged: entries.length, eligible: eligible.length,
+  report.push({ lane: lane.name, staged: entries.length, proposed: proposed.length,
     promoted: promotedNow, merged: merges.length, unpromotable })
 }
 
 // ── Output ─────────────────────────────────────────────────────────────────
 const action = has('--promote') ? 'promote' : has('--dedupe') ? 'dedupe' : 'status'
-console.log(`\nPlaybook — ${action}${dryRun ? ' (dry run, nothing written)' : ''}   threshold: recurrence >= ${THRESHOLD}`)
+console.log(`\nPlaybook — ${action}${dryRun ? ' (dry run, nothing written)' : ''}   proposed at: recurrence >= ${THRESHOLD}`)
 console.log(`${PLAYBOOK}\n`)
-console.log('  lane                       staged  eligible  promoted  merged')
+console.log('  lane                       staged  proposed  promoted  merged')
 console.log('  ' + '─'.repeat(62))
 for (const r of report) {
   if (!r.staged && !r.promoted) continue
-  console.log(`  ${r.lane.padEnd(26)} ${String(r.staged).padStart(6)} ${String(r.eligible).padStart(9)} ` +
+  console.log(`  ${r.lane.padEnd(26)} ${String(r.staged).padStart(6)} ${String(r.proposed).padStart(9)} ` +
     `${String(r.promoted).padStart(9)} ${String(r.merged).padStart(7)}`)
 }
 console.log('  ' + '─'.repeat(62))
-console.log(`  ${'total'.padEnd(26)} ${String(totalStaged).padStart(6)} ${String(totalEligible).padStart(9)} ` +
+console.log(`  ${'total'.padEnd(26)} ${String(totalStaged).padStart(6)} ${String(totalProposed).padStart(9)} ` +
   `${String(totalPromoted).padStart(9)} ${String(totalMerged).padStart(7)}\n`)
 
 const stuck = report.flatMap((r) => (r.unpromotable || []).map((t) => `${r.lane}: ${t}`))
 if (stuck.length) {
-  console.log(`  ${stuck.length} eligible candidate(s) could not be promoted mechanically — a pattern row needs`)
+  console.log(`  ${stuck.length} approved candidate(s) could not be promoted mechanically — a pattern row needs`)
   console.log(`  Intent / Reach for when / Skip when. Left staged for /masterdevs:playbook:`)
   for (const s of stuck.slice(0, 8)) console.log(`    · ${s}`)
   if (stuck.length > 8) console.log(`    · …and ${stuck.length - 8} more`)
@@ -332,19 +345,18 @@ if (action === 'status') {
 }
 
 if (action === 'status') {
-  if (totalEligible) {
-    console.log(`  ${totalEligible} candidate(s) are past the recurrence bar and are NOT yet loaded by any agent.`)
-    console.log(`    node playbook.mjs --promote --dry-run     # see exactly what would move`)
-    console.log(`    node playbook.mjs --promote               # do it\n`)
+  if (totalProposed) {
+    console.log(`  ${totalProposed} proposed candidate(s) — seen ${THRESHOLD}+ times or behind a reported bug. No agent loads`)
+    console.log(`  them until a person approves each one, in /masterdevs:playbook or with --promote --only "<title>":`)
+    for (const t of proposedTitles.slice(0, 12)) console.log(`    · ${t}`)
+    if (proposedTitles.length > 12) console.log(`    · …and ${proposedTitles.length - 12} more`)
+    console.log('')
   } else if (totalStaged) {
-    console.log(`  Nothing past the bar yet. Candidates promote once seen ${THRESHOLD}+ times, or via`)
-    console.log(`  /masterdevs:playbook when you confirm one by hand.\n`)
+    console.log(`  Nothing proposed yet. A candidate is proposed once seen ${THRESHOLD}+ times; any staged one may`)
+    console.log(`  still be approved by hand in /masterdevs:playbook.\n`)
   }
 } else if (has('--promote')) {
   console.log(dryRun
     ? `  Dry run — re-run without --dry-run to apply.\n`
     : `  ${totalPromoted} entr(ies) promoted. Every agent from the next run on will load them.\n`)
-  if (totalStaged - totalPromoted > 0) {
-    console.log(`  ${totalStaged - totalPromoted} still staged below the bar — review by hand with /masterdevs:playbook.\n`)
-  }
 }

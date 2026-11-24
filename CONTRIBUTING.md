@@ -57,7 +57,7 @@ node scripts/run-status-scenarios.mjs    # the status pane's model of a run
 node scripts/run-artifacts-scenarios.mjs # each agent's result saved once, from the run record
 node scripts/hygiene-scenarios.mjs       # the repository-tools runner and its test guard
 node scripts/playbook-scenarios.mjs      # promotion, and bugs recorded after a run
-node scripts/harness-scenarios.mjs       # capability flags, record shapes, execution record, protected files
+node scripts/harness-scenarios.mjs       # capability flags, record shapes, execution record, protected files, patterns
 ```
 
 `loop-scenarios.mjs` runs the **real** `feature-loop.js` against a stubbed agent layer, so every branch

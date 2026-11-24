@@ -42,24 +42,46 @@ const scenario = (name, fn) => scenarios.push([name, fn])
 
 // ── The promotion gate ─────────────────────────────────────────────────────
 
-scenario('a lesson seen once stays staged', () => {
-  const dir = playbook({ 'lessons/correctness.candidates.md': '# candidates\n\n## Check the empty case\n- **Provenance:** run A\n' })
-  run(dir, '--promote')
-  assert.doesNotMatch(read(dir, 'lessons/correctness.md'), /Check the empty case/)
-  assert.match(read(dir, 'lessons/correctness.candidates.md'), /Check the empty case/)
+const SEEN_TWICE = '# candidates\n\n## Check the empty case\n- **Provenance:** run A\n- **Provenance:** run B\n'
+
+scenario('a lesson seen twice is proposed, not promoted: nothing moves without a person', () => {
+  const dir = playbook({ 'lessons/correctness.candidates.md': SEEN_TWICE })
+  const status = run(dir, '--status')
+  assert.match(status.out, /1 proposed candidate/)
+  assert.match(status.out, /lessons\/correctness: Check the empty case \(seen 2x\)/)
+  const bare = run(dir, '--promote')
+  assert.equal(bare.code, 2, 'promote with no named entry is refused')
+  assert.match(bare.err, /--only/)
+  assert.equal(read(dir, 'lessons/correctness.md'), PROMOTED_HEADER)
+  assert.equal(read(dir, 'lessons/correctness.candidates.md'), SEEN_TWICE)
 })
 
-scenario('a lesson seen twice is promoted and leaves the staging file', () => {
-  const dir = playbook({ 'lessons/correctness.candidates.md': '# candidates\n\n## Check the empty case\n- **Provenance:** run A\n- **Provenance:** run B\n' })
-  run(dir, '--promote')
+scenario('a person approves a lesson by its title, and it leaves the staging file', () => {
+  const dir = playbook({ 'lessons/correctness.candidates.md': SEEN_TWICE +
+    '\n## Name the unit\n- **Provenance:** run A\n- **Provenance:** run B\n' })
+  assert.equal(run(dir, '--promote', '--only', 'Check the empty case').code, 0)
   assert.match(read(dir, 'lessons/correctness.md'), /## Check the empty case/)
+  assert.doesNotMatch(read(dir, 'lessons/correctness.md'), /Name the unit/, 'a proposed entry nobody named stays staged')
   assert.doesNotMatch(read(dir, 'lessons/correctness.candidates.md'), /Check the empty case/)
+  assert.match(read(dir, 'lessons/correctness.candidates.md'), /Name the unit/)
+})
+
+scenario('a lesson seen once may be approved by hand; an unknown title promotes nothing', () => {
+  const once = '# candidates\n\n## Check the empty case\n- **Provenance:** run A\n'
+  const dir = playbook({ 'lessons/correctness.candidates.md': once })
+  assert.match(run(dir, '--status').out, /Nothing proposed yet/, 'one sighting is not a proposal')
+  const typo = run(dir, '--promote', '--only', 'Check the empty case', '--only', 'Chek the empty case')
+  assert.equal(typo.code, 2)
+  assert.match(typo.err, /not staged: "Chek the empty case"/)
+  assert.equal(read(dir, 'lessons/correctness.md'), PROMOTED_HEADER, 'a typo in one name promotes none of them')
+  run(dir, '--promote', '--only', 'Check the empty case')
+  assert.match(read(dir, 'lessons/correctness.md'), /## Check the empty case/)
 })
 
 scenario('a dry run changes nothing', () => {
-  const staged = '# candidates\n\n## Check the empty case\n- **Provenance:** run A\n- **Provenance:** run B\n'
+  const staged = SEEN_TWICE
   const dir = playbook({ 'lessons/correctness.candidates.md': staged })
-  run(dir, '--promote', '--dry-run')
+  run(dir, '--promote', '--only', 'Check the empty case', '--dry-run')
   assert.equal(read(dir, 'lessons/correctness.md'), PROMOTED_HEADER)
   assert.equal(read(dir, 'lessons/correctness.candidates.md'), staged)
 })
@@ -101,10 +123,12 @@ scenario('a bug recorded with a lesson stages it — and does not promote it dir
   assert.equal(read(dir, 'lessons/correctness.md'), PROMOTED_HEADER)
 })
 
-scenario('a lesson a bug escaped past is promoted at the next gate, without a second sighting', () => {
+scenario('a lesson a bug escaped past is proposed at once, without a second sighting, and a person promotes it', () => {
   const dir = playbook()
   escape(dir, '--lesson', LESSON)
-  run(dir, '--promote')
+  assert.match(run(dir, '--status').out, /1 proposed candidate/)
+  assert.equal(read(dir, 'lessons/correctness.md'), PROMOTED_HEADER)
+  run(dir, '--promote', '--only', LESSON)
   assert.match(read(dir, 'lessons/correctness.md'), new RegExp(`## ${LESSON}`))
   assert.doesNotMatch(read(dir, 'lessons/correctness.candidates.md'), new RegExp(LESSON))
 })

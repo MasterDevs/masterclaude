@@ -276,6 +276,15 @@ const PLAN_SCHEMA = {
     summary: { type: 'string' },
     lenses: { type: 'array', items: { type: 'string' } },
     claims: CLAIMS,
+    // The repository's approved patterns this plan follows, pinned at the version read, so a later change
+    // to a pattern never silently changes what was approved. Only when the `patterns` capability is on.
+    patterns: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['id', 'version', 'use', 'deviation'],
+      properties: {
+        id: { type: 'string' }, version: { type: 'integer' }, use: { type: 'string' },
+        deviation: { type: 'string' },   // empty when followed as written; else what departs and why
+      },
+    } },
     steps: { type: 'array', items: {
       type: 'object', additionalProperties: false,
       required: ['title', 'intent', 'files', 'acceptance', 'reuse', 'tests'],
@@ -607,6 +616,31 @@ const playbookNote =
   `READ an entry file on demand and cite its id, and NEVER write, ` +
   `stage or reindex either lane — only /masterdevs:gold writes them.`
 
+// ── Approved patterns (on when the repository's harness config turns on `patterns`) ──
+// The repository's own decisions, in .masterdevs/patterns/, read through one script. Only approved ones
+// carry authority; a person approves them, never an agent (see scripts/patterns.mjs).
+const patternsOn = !!(input.capabilities && input.capabilities.patterns) && !!input.pluginRoot
+const patternsCli = `node ${input.pluginRoot}/scripts/patterns.mjs`
+const PATTERNS_NOTE = patternsOn
+  ? `\n\nThis repository's approved patterns: \`${patternsCli} match --files <files, comma-separated> --text "<the problem>"\` ` +
+    `returns the few that apply, with their mandatory constraints, exceptions and conflicts; \`${patternsCli} show <id>\` ` +
+    `reads one. An approved repository pattern outranks the Playbook catalog and the gold lane. A pattern is not a ` +
+    `reason to add structure the work does not need. Never edit .masterdevs/.`
+  : ``
+const PATTERNS_PLAN_RULE = patternsOn
+  ? `\n\nRun \`match\` for the files your steps touch. Pin each pattern a step follows in \`patterns\`: id, the ` +
+    `version \`match\` returned, and its use here. Where the plan departs from a mandatory constraint, write what ` +
+    `departs and why in that pin's \`deviation\` (else ""): a person decides it at the plan gate. A matched ` +
+    `exception already permits a departure in its scope. A conflict whose \`governs\` is null is a deviation too. ` +
+    `A routine choice a pattern already settles needs no comment; a consequential choice in an \`uncovered\` file ` +
+    `is an assumption to state.`
+  : ``
+const PATTERNS_REVIEW_RULE = patternsOn
+  ? PATTERNS_NOTE + ` Run \`match\` for the changed files. Report a second way to do what an approved pattern ` +
+    `already does, code inconsistent with one, or a departure from a mandatory constraint that neither the plan's ` +
+    `pinned deviations nor a matched exception permits. Cite the pattern id and constraint id, with the line.`
+  : ``
+
 const merge = (a, b) => [...new Set([...(a || []), ...(b || [])])]
 
 // ── When a model stops answering ────────────────────────────────────────────
@@ -889,7 +923,7 @@ if (startFrom === 'quality') {
     `Success criteria:\n${JSON.stringify(research.successCriteria, null, 2)}\n\n` +
     assumptionsBlock() +
     commentsBlock(planFilePath) +
-    `${playbookNote}\n\n` +
+    `${playbookNote}${PATTERNS_NOTE}${PATTERNS_PLAN_RULE}\n\n` +
     `Prioritize, in order: correct design patterns, modularity, reusability, maintainability, readability. RESOLVE ` +
     `the design — for each step inline concrete \`guidance\` (the pattern/refactor and HOW to apply it here), so the ` +
     `engineer never loads the catalog. Reuse existing abstractions over inventing new ones. Be TERSE — a spec, not ` +
@@ -1029,7 +1063,8 @@ if (startFrom === 'quality') {
       `Previous plan:\n${JSON.stringify(plan, null, 2)}\n\n` +
       `Rework every step that depended on a refuted claim — the fix is often structural, not a one-line ` +
       `correction, so do not simply patch the wording. Leave steps that did not depend on them byte-identical. ` +
-      `Return the COMPLETE revised plan.\n\n` + CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + PLAN_SIZE_RULE,
+      `Return the COMPLETE revised plan.\n\n` + CLAIMS_RULE + `\n\n` + PLAN_SHAPE_RULE + `\n\n` + PLAN_SIZE_RULE +
+      PATTERNS_NOTE + PATTERNS_PLAN_RULE,
       { label: 'plan:revised', phase: 'Plan', schema: PLAN_SCHEMA, agentType: 'masterdevs:architect', model: 'fable' }
     )
     if (!revised || !revised.steps || !revised.steps.length) break
@@ -1065,6 +1100,8 @@ if (startFrom === 'quality') {
     // What the plan assumed, and which of it survived contact with the code. `unverifiable` entries are
     // the ones worth the user's eye: the plan is proceeding on an assumption nobody could confirm here.
     claimChecks,
+    // Each pattern the plan follows at its pinned version. A non-empty `deviation` is the user's call.
+    patterns: patternsOn ? (plan.patterns || []) : undefined,
     criteriaIssues,   // survivors are `unverifiable` only — blocking kinds returned above
     planRevised: planRevisions > 0,
     agentFailures,    // checks that got no answer: their silence is not a pass
@@ -1090,7 +1127,12 @@ const planBlock = `Plan summary: ${plan.summary}\n\nSteps:\n` + plan.steps.map((
   : `${i + 1}. ${s.title}\n   files: ${(s.files || []).join(', ')}`
 ).join('\n') + (planInline ? `` :
   `\n\nThe full plan — every step's intent, guidance, reuse and acceptance — is the JSON file ` +
-  `${planFilePath}. Read that exact file before you start, and work from it.`)
+  `${planFilePath}. Read that exact file before you start, and work from it.`) +
+  (patternsOn && (plan.patterns || []).length
+    ? `\n\nApproved patterns this plan follows (read each with \`${patternsCli} show <id>\` and keep its mandatory ` +
+      `constraints; a departure the plan does not list goes in your notes, with the reason):\n` +
+      plan.patterns.map((p) => `- ${p.id} v${p.version}: ${p.use}${p.deviation ? ` — approved deviation: ${p.deviation}` : ``}`).join('\n')
+    : ``)
 // Agents used to go hunting for a plan file that did not exist. Now there may be exactly one.
 const PLAN_FILE_RULE = planInline
   ? `Do NOT go looking for a plan file on disk; there isn't one.`
@@ -1361,7 +1403,7 @@ while (startFrom !== 'quality' && iteration < MAX_ITERATIONS) {
         `the rest. Security, performance and correctness still cover the whole change.\n` : ``) +
       `Adversarial stance: report only defects that survive scrutiny. Stage any recurring-miss lesson to ` +
       `${playbookDir}/lessons/<lens>.candidates.md (never a promoted lane). Return findings.\n\n` +
-      SO_WHAT_RULE + readOnlyRule,
+      SO_WHAT_RULE + PATTERNS_REVIEW_RULE + readOnlyRule,
       { label: `review:${r.name}:${iteration}`, phase: 'Review', agentType: r.agentType, model: r.model, schema: FINDINGS_SCHEMA }
     )
     if (!out) { noAnswer(`review:${r.name}:${iteration}`); return [] }
@@ -1614,7 +1656,7 @@ if (qualityReady && verifyPassed && !conflicts.length && !impossibleCriteria.len
           polish.map((r) => `- ${r}`).join('\n') + `\n\n`
         : ``) +
       (seen.size ? `Already worked — do not report these root causes again:\n${[...seen].map((k) => `- ${k}`).join('\n')}\n\n` : ``) +
-      CONTEXT_DISCIPLINE,
+      PATTERNS_REVIEW_RULE + CONTEXT_DISCIPLINE,
       { label: `quality:evaluate:${round}`, phase: 'Quality', agentType: 'masterdevs:reviewer', model: 'opus', schema: QUALITY_SCHEMA }
     )
     if (!ev) { noAnswer(`quality:evaluate:${round}`); break }

@@ -17,7 +17,8 @@ Research → Plan (stop for approval) → Implement → Refactor → Verify ∥ 
 | What each agent is told | `agents/*.md`, and the prompts in `feature-loop.js` | — |
 | Run documents | `scripts/run-artifacts.mjs` | `requirements.json`, `plan.json`, `gate.json`, `changes.json` |
 | Checks that need no model | `scripts/preflight.mjs`, `scripts/hygiene.mjs`, `scripts/harness.mjs` | `.masterdevs/*.json` in the target repository |
-| Learned knowledge | `scripts/playbook.mjs`, `scripts/gold.mjs` | the Playbook directory |
+| Learned knowledge | `scripts/playbook.mjs`, `scripts/gold.mjs` | the Playbook directory; a person approves each promotion |
+| The repository's own rules | `scripts/patterns.mjs` | `.masterdevs/patterns/` in the target repository |
 | Codex | `plugins/masterdevs-codex/` runs the same loop as skills; shared scripts are byte-identical copies | same files |
 
 A workflow script cannot read files, so anything that must be checked without a model is a script
@@ -57,6 +58,8 @@ means needs a new version number. Shapes are added when a capability first needs
 | `execution/1` | this base | id, capability, starting and current revision, status, checkpoints |
 | `evidence/1` | this base | where the fact came from, the revision, the observation, confidence |
 | `verification/1` | this base | which check, the revision, the outcome, its evidence, baseline comparison |
+| `pattern/1` | `patterns` | id, version, status, scope, problem, constraints (each says how it is checked), references, owner, approval history |
+| `exception/1` | `patterns` | which pattern and version, where, why, the alternative, its impact, who approved it, when it expires |
 
 **Missing evidence is never success.** `overallOutcome` gives `passed` only when at least one check ran,
 every required check passed, and each passed check carries evidence. Otherwise it says which check
@@ -67,7 +70,41 @@ fell short and why: `unavailable`, `skipped`, `uncertain`, `failed` or `error`.
 | Flag | What it adds | Where it connects |
 |---|---|---|
 | — | the base above | `harness.mjs record` after each workflow call; `harness.mjs protected` after the build |
+| `patterns` | The repository's approved patterns. The Architect matches them for the files it plans to touch and pins each one it follows at its version; a departure from a mandatory constraint goes to the plan stop. The engineer keeps the pinned constraints; the reviewer and the quality check cite pattern ids. Only a person moves a pattern to `approved`, and only through `/masterdevs:playbook`. | Architect, build, review and quality prompts in `feature-loop.js`; pins in `plan.json`; `patterns.mjs pins` before the build |
 | `quality` | An independent quality check of the finished code, then fix batches of up to 3 findings. A reviewer who did not write a fix checks it; a fix that is not accepted is undone with `harness.mjs restore`. Nothing is committed. Also runs on its own as `/masterdevs:review fix`. | In `feature-loop.js`, in place of Polish; rubric and fix rules in `references/quality.md`; framework rules in the repository's `.masterdevs/quality/` |
+
+## Approved patterns
+
+One file per pattern, `.masterdevs/patterns/<id>.json`, committed with the code it governs:
+
+```json
+{ "schema": "pattern/1", "id": "cursor-pagination", "version": 1, "name": "Cursor pagination",
+  "category": "api", "status": "approved", "scope": ["src/api/**"],
+  "problem": "List endpoints can return more rows than one response should carry",
+  "appliesWhen": ["a list can grow past one page"], "notWhen": ["a fixed, small lookup table"],
+  "constraints": [
+    { "id": "CP1", "rule": "Page with an opaque cursor, never an offset", "mandatory": true, "check": "judgment" },
+    { "id": "CP2", "rule": "Cap the page size at 100", "mandatory": false, "check": "page-size test" } ],
+  "prohibited": [{ "approach": "offset paging", "consequence": "rows skip or repeat while data changes",
+                   "instead": "a cursor on a stable sort key", "detect": "an OFFSET in a list query" }],
+  "alternatives": [{ "approach": "offset paging", "strengths": "simple", "weaknesses": "unstable under writes" }],
+  "references": [{ "path": "src/api/orders.js", "symbol": "listOrders", "why": "the cursor is opaque and stable" },
+                 { "path": ".masterdevs/gold/cursor-paging.md", "why": "the curated example" }],
+  "related": [], "conflicts": ["bulk-export"], "owner": "api team",
+  "history": [{ "version": 1, "status": "proposed", "by": "discovery", "at": "2026-01-01" },
+              { "version": 1, "status": "approved", "by": "<a person>", "at": "2026-01-05" }] }
+```
+
+- **Lifecycle:** discovered → proposed → approved or experimental → deprecated or superseded; rejected
+  ends it. A new version raises `version` and starts again at `proposed`. How often code does something
+  never approves it.
+- **Precedence:** of two matched patterns that conflict, the one whose scope is narrower for the files
+  governs; equal scopes go to a person. A live exception, for the current version, permits a departure in
+  its scope; two or more exceptions to one pattern prompt a person to reconsider it.
+- **Examples** are references, never copies: a reference may point at code or at a gold entry.
+- **Checks:** `patterns.mjs validate` reports broken references, renamed symbols, expired exceptions and
+  impossible lifecycle moves. A constraint whose `check` names a deterministic check is the hook a later
+  capability (`fitness`) runs by that name; `judgment` means a reviewer decides.
 
 ## Adding a capability
 

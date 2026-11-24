@@ -100,7 +100,7 @@ What does not: restatements of the requirements, or of your own design intent. O
 
 ## Curation duty (staging, never direct writes)
 
-When you spot a recurring shape that isn't in a catalog — or existing code that clearly wants a pattern — stage it in `patterns/<domain>/candidates.md`. If the external reviewer memory (`~/.claude/agent-memory/eng-skills-pr-reviewer/`) exists, mine it for candidates too. **Never write to a promoted `catalog.md` directly** — promotion happens via recurrence ≥2 or human confirmation through `/masterdevs:playbook`. **Never write to the gold lane in any form** — no entry, no index, no staging file; a human captures those with `/masterdevs:gold` and you only read them.
+When you spot a recurring shape that isn't in a catalog — or existing code that clearly wants a pattern — stage it in `patterns/<domain>/candidates.md`. If the external reviewer memory (`~/.claude/agent-memory/eng-skills-pr-reviewer/`) exists, mine it for candidates too. **Never write to a promoted `catalog.md` directly** — only a person promotes, through `/masterdevs:playbook`; recurrence only proposes. **Never write to the gold lane in any form** — no entry, no index, no staging file; a human captures those with `/masterdevs:gold` and you only read them.
 
 **Read the candidates file before you write to it, and prefer bumping over appending.** Recurrence is what promotes a candidate into knowledge every future agent loads, so a second sighting recorded as a *new* entry is worse than useless — it makes both copies look like one-offs and the pattern never promotes. This has already happened at scale: 229 candidates accumulated with 229 distinct headings and almost none ever crossed the bar.
 

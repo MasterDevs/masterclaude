@@ -1,13 +1,13 @@
 ---
 name: masterdevs-playbook
-description: Curate the MasterDevs pattern and lesson Playbook by promoting recurrent candidates, reviewing one-offs, merging duplicates, or pruning stale knowledge. Use only for explicit Playbook maintenance requests.
+description: Curate the MasterDevs pattern and lesson Playbook by reviewing proposed and one-off candidates, promoting only what the user approves, merging duplicates, or pruning stale knowledge; also discovers, approves and grants exceptions to a repository's own approved patterns in .masterdevs/patterns/. Use only for explicit Playbook maintenance requests.
 ---
 
 # MasterDevs Playbook
 
-Resolve `PLUGIN_ROOT` as two directories above this skill. Resolve paths with `node "$PLUGIN_ROOT/scripts/codex-state.mjs" paths --json`. Run `node "$PLUGIN_ROOT/scripts/playbook.mjs" --playbook-dir "<playbookDir>" --status`, then promote recurrence-qualified entries deterministically with `--promote`.
+Resolve `PLUGIN_ROOT` as two directories above this skill. Resolve paths with `node "$PLUGIN_ROOT/scripts/codex-state.mjs" paths --json`. Run `node "$PLUGIN_ROOT/scripts/playbook.mjs" --playbook-dir "<playbookDir>" --status`. It lists the **proposed** candidates (seen twice or more, or behind a reported bug) by title. Recurrence only proposes: nothing reaches an agent without the user's yes.
 
-For human review, group candidates by detection shape rather than wording, sum honest recurrence, and present at most ten groups ranked by recurrence and recent relevance. For each, recommend promote, reject, or edit. Never modify shipped seeds. Only recurrence of at least two or explicit human confirmation may write to promoted lanes.
+For human review, present the proposed ones first, then group the rest by detection shape rather than wording, sum honest recurrence, and present at most ten groups ranked by recurrence and recent relevance. For each, recommend promote, reject, or edit. Promote what the user approves with `--promote --only "<title>"` (repeatable); it refuses a call that names nothing or a title that is not staged. Write by hand only a row the script reports as not promotable, or one the user edited. Never modify shipped seeds.
 
 ## Gold lane — re-anchor or retire
 
@@ -61,6 +61,17 @@ A defect found after a run finished got past every step of the loop. Record it, 
 node "$PLUGIN_ROOT/scripts/playbook.mjs" --playbook-dir "<playbookDir>" --record-escape --type <type> --missed-by <step> --summary "<what went wrong>" [--lens <lane> --lesson "<the lesson>"]
 ```
 
-It adds one line to `escapes.jsonl` and, with a lesson, stages it — it never writes a promoted lane. A lesson a bug escaped past does not wait for a second sighting: the user confirmed it here, so the next `--promote` loads it into every later run. Tell the user that the wording they approve is the wording every later agent reads. Leave the lesson off when it only restates this one bug. `--status` shows where bugs got through, by step and by type.
+It adds one line to `escapes.jsonl` and, with a lesson, stages it as proposed — it never writes a promoted lane. Ask whether to promote it now (recommend yes: the user just settled its wording) and on yes run `--promote --only "<the lesson>"`. Tell the user that the wording they approve is the wording every later agent reads. Leave the lesson off when it only restates this one bug. `--status` shows where bugs got through, by step and by type.
+
+## Repository patterns (`.masterdevs/patterns/`)
+
+A repository's own approved way to solve a recurring problem, one JSON file per pattern, committed with its code and read by the loop only when `.masterdevs/harness.json` turns on `patterns`. Every command is in the header of `$PLUGIN_ROOT/scripts/patterns.mjs`. Only an `approved` pattern carries authority.
+
+- **Discover:** read representative code, tests, decision records and review findings; group the ways the code solves one problem; write one `proposed` file per group worth a rule, with each approach found under `alternatives` and the one you recommend. Propose a few high-value ones grounded in this code. Never write `approved`: how often code does something is not approval.
+- **Approve, reject, deprecate:** show `patterns.mjs show <id>`, recommend, and on the user's explicit answer run `patterns.mjs status <id> <status> --by "<the user>"`. A new version raises `version` and starts again at `proposed`.
+- **Exception:** `patterns.mjs except <id> --scope <glob> --reason … --alternative … --impact … --by "<the user>" --expires <date>`. When it answers `reconsider`, recommend revising the pattern; never change it on that basis alone.
+- **Check:** `patterns.mjs validate`, and present each problem with a fix.
+
+Tell the user to commit `.masterdevs/patterns/`: a pattern changes in review, like the code it governs.
 
 Report promoted, rejected, merged, pruned, and recorded entries by count and name.

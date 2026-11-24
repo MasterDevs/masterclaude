@@ -191,6 +191,7 @@ export function loadConfig(repo) {
 // the set is closed. Kinds are added here as later capabilities need them.
 const OUTCOMES = ['passed', 'failed', 'skipped', 'unavailable', 'uncertain', 'error']
 const STATUSES = ['running', 'awaiting-approval', 'completed', 'needs-attention', 'blocked', 'cancelled', 'failed']
+export const PATTERN_STATUSES = ['discovered', 'proposed', 'approved', 'experimental', 'deprecated', 'rejected', 'superseded']
 export const CONTRACTS = {
   evidence: {
     source: { type: 'string', required: true, oneOf: ['code', 'test', 'command', 'schema', 'doc', 'runtime', 'review'] },
@@ -224,6 +225,40 @@ export const CONTRACTS = {
     startedAt: { type: 'string', required: true },
     updatedAt: { type: 'string', required: true },
     cost: { type: 'object' },
+  },
+  // An approved way to solve a recurring problem in one repository (`scripts/patterns.mjs`).
+  pattern: {
+    id: { type: 'string', required: true },
+    version: { type: 'number', required: true },
+    name: { type: 'string', required: true },
+    category: { type: 'string', required: true },
+    status: { type: 'string', required: true, oneOf: PATTERN_STATUSES },
+    scope: { type: 'array' },
+    problem: { type: 'string', required: true },
+    appliesWhen: { type: 'array' }, notWhen: { type: 'array' },
+    rationale: { type: 'string' },
+    constraints: { type: 'array', required: true },
+    variations: { type: 'array' }, prohibited: { type: 'array' },
+    alternatives: { type: 'array' },   // the competing approaches discovery found, and why this one
+    references: { type: 'array' },
+    tradeoffs: { type: 'string' },
+    related: { type: 'array' }, conflicts: { type: 'array' },
+    owner: { type: 'string', required: true },
+    history: { type: 'array', required: true },
+    replacedBy: { type: 'string' },
+  },
+  // A person's permission to depart from one version of a pattern, in one place, until a date.
+  exception: {
+    pattern: { type: 'string', required: true },
+    version: { type: 'number', required: true },
+    scope: { type: 'array', required: true },
+    reason: { type: 'string', required: true },
+    alternative: { type: 'string', required: true },
+    impact: { type: 'string', required: true },
+    approver: { type: 'string', required: true },
+    granted: { type: 'string', required: true },
+    expires: { type: 'string', required: true },
+    followUp: { type: 'string' },
   },
 }
 

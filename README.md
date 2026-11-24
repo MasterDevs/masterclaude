@@ -88,7 +88,7 @@ A run reports `passed` only when the running feature was exercised; tests alone 
 >
 > ✅ Editing a tax rate makes that invoice recalculate from scratch on every view, permanently — no wrong numbers, just slow. *Recommend: follow-up ticket, don't hold the PR.*
 
-**It learns.** Agents stage patterns and lessons they discover; anything seen twice is promoted automatically into the knowledge every future agent loads. Nothing reaches that lane without recurrence or your explicit confirmation. Alongside it, curated **examples** — code, abstractions, and designs worth copying — are captured by hand rather than learned, so the two mechanisms stay distinct: one earns its place by recurring, the other because you picked it.
+**It learns.** Agents stage patterns and lessons they discover; anything seen twice is proposed to you, and you approve what every future agent loads. Nothing reaches that lane without your yes. Alongside it, curated **examples** — code, abstractions, and designs worth copying — are captured by hand, and a repository can keep its own **approved patterns** in `.masterdevs/patterns/`, committed with its code.
 
 ## Requirements
 

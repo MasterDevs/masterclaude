@@ -41,15 +41,13 @@ The user decides on one thing after the interview: the **plan**, shown in the se
    directory to copy into. Then update `SEED_VERSION` as above; the multi-version-jump note applies to
    gold too.
 3. Ensure candidate staging files exist (create empty with headers if missing): `patterns/<domain>/candidates.md` (including the two newest domains, `patterns/testing/candidates.md` and `patterns/infra/candidates.md`) and `lessons/<lens>.candidates.md`. Create `gold/` empty if it is absent — gold has no candidate file, because entries are human-written and live on capture.
-4. **Close the learning loop before this run's agents load anything:**
+4. **Say what the last runs learned that waits for a yes:**
 
    ```
-   node ${CLAUDE_PLUGIN_ROOT}/scripts/playbook.mjs --playbook-dir "$PLAYBOOK_DIR" --promote
+   node ${CLAUDE_PLUGIN_ROOT}/scripts/playbook.mjs --playbook-dir "$PLAYBOOK_DIR" --status
    ```
 
-   Deterministic, no models, under a second. It promotes every candidate seen ≥2 times into the lanes agents actually load, so **what the last run learned, this run knows.** Report it in one line only if something moved (`promoted 3 pattern(s) into the catalog`); say nothing when there's nothing to promote.
-
-   This exists because the `recurrence ≥2` half of the promotion gate was policy with no code behind it. Candidates piled up for weeks — 229 of them, 16 already past the bar — while every promoted file still held its empty seed header and every agent started from zero. Anything below the bar stays staged for `/masterdevs:playbook`, which is still the only way a one-off gets promoted.
+   No models, under a second, changes nothing. If it lists proposed candidates (seen twice or more, or behind a reported bug), say so in one line: `3 lessons wait for your yes in /masterdevs:playbook`. Do not promote them here: nothing reaches an agent without a person's yes, and how often agents repeated something is not that yes.
 
 ## Step 2 — Interview the user until the intent is settled
 
@@ -69,6 +67,14 @@ Takes seconds and needs no models. It checks the **machine**, not the requiremen
 
 Run it here, before planning, so a bad starting state is caught before twenty minutes go into a plan written against the wrong tree.
 
+Then read which optional capabilities this repository turned on:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs config
+```
+
+Keep the `capabilities` object it prints and pass it, with `pluginRoot`, in **every** workflow call below. Exit code 2 means `.masterdevs/harness.json` is broken: show its one-line message and stop.
+
 **Report warnings to the user and let them decide.** Do not fix anything yourself — rebuilding a test database or stashing someone's work can break another session that's mid-run. Show each warning with its suggested action in one line and ask whether to proceed or settle it first. If everything passes, say so in one line and move on.
 
 ## Step 4 — Research and plan (first call, stops for approval)
@@ -79,7 +85,8 @@ The workflow ships as a plain file — call it by path. It runs in the **current
 Workflow({
   scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflows/feature-loop.js",
   args: { brief: "<the user's brief>", playbookDir: "<PLAYBOOK_DIR>", rosterPath: "<ROSTER_PATH>", runDir: "<RUN_DIR>",
-          intent: {outcome, user, whyNow, success, constraint, outOfScope, verifyOn} }
+          intent: {outcome, user, whyNow, success, constraint, outOfScope, verifyOn},
+          capabilities: {…}, pluginRoot: "<PLUGIN_ROOT>" }   // from Step 3
 })
 ```
 
@@ -109,7 +116,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs record --run-dir "<RUN_DIR>" --ou
 ### What the first call returns
 
 - `{outcome: "needs-clarification", openQuestions, assumptions, criteriaIssues?}` — something must be settled before anything is built. Each open question arrives with a `recommended` answer and a `why`: present it that way, so the user can accept in one word. Only questions where the two answers lead to **different plans** stop the run; the rest are answered with the recommended default and shown later as `assumptions`. When `criteriaIssues` is present, **the success criteria themselves cannot be satisfied**: two of them contradict, or one names a target correct code can never produce — classically a number that is the *current, buggy* output. Get the user's answer and re-run with it folded into the brief. Do not talk them past this; a criterion that can't be met poisons the whole run.
-- `{outcome: "awaiting-plan-approval", summary, stepCount, assumptions, liveCheck, planSize, claimChecks, criteriaIssues, planRevised, agentFailures, dataSource, requirementsPath, planPath, outputTokens}` — the plan is ready. Go to Step 5.
+- `{outcome: "awaiting-plan-approval", summary, stepCount, assumptions, liveCheck, planSize, claimChecks, patterns?, criteriaIssues, planRevised, agentFailures, dataSource, requirementsPath, planPath, outputTokens}` — the plan is ready. Go to Step 5.
 - `{outcome: "error", reason: "no-answer", failedAgent, notes}` — see **When a model stops answering** below.
 
 **When a model stops answering.** An agent that gets no answer from its model (most often: out of usage credits for that model) stops the run with `outcome: "error"`, `reason: "no-answer"` and the agent's name in `failedAgent`. The Plan is first retried once on a fallback model, so this reaches you only when that also failed. Tell the user in one line which step stopped and the likely cause, and quote the run log's `[<failedAgent>] failed: …` line if `/workflows` shows it. Recommend: fix the credits or switch models, then relaunch with `resumeFromRunId` (same script, same args) so finished agents replay from cache instead of re-running.
@@ -129,6 +136,7 @@ Read `RUN_DIR/plan.json` (and `RUN_DIR/requirements.json` for context), then rea
 Also say, in one line each, when they apply:
 
 - **`assumptions`** — what research left open, each with the answer the plan was built on. Present each with that answer as the recommendation, so the user can accept in one word or change it.
+- **`patterns`** — the repository's approved patterns the plan follows, each pinned at a version. A count for those followed as written. Each one with a `deviation` is a decision: say what departs and why, and recommend keeping the pattern unless the reason holds.
 - **`liveCheck`** — what the live check of the running feature needs. A need with status `missing` means the criteria that depend on it will end as not proven; the user decides that now.
 - **`dataSource`** — what the verification will actually run against. If it says the data isn't reachable here, that's a decision the user should make now, not read about at the end.
 - **`criteriaIssues`** — any that reach this point are `unverifiable` ones: say which criterion can't be proven here and what would settle it.
@@ -142,7 +150,7 @@ Then the answer:
 - **Edit** → the Architect revises its own plan. Pass each change the user asked for as one line of text:
 
   ```
-  args: { brief, playbookDir, rosterPath, runDir, startFrom: "plan",
+  args: { brief, playbookDir, rosterPath, runDir, startFrom: "plan", capabilities, pluginRoot,
           approved: { research: <manifest.research> }, comments: ["<one change>", …] }
   ```
 
@@ -161,14 +169,19 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_
 
 The manifest is `{research, plan}`, where `plan` holds the summary and each step's title and files. **Pass the manifest, never the whole plan.** The build agents read the full plan from `RUN_DIR/plan.json` themselves; sending a whole plan back through `args` was slow and failed whenever the call had to be sent twice. If the manifest command exits with an error, a hand edit broke one of the files: show the user its one-line message and stop.
 
-**Mark where the build starts**, so the check after it can see exactly what the build changed, and read which optional capabilities this repository turned on:
+**Mark where the build starts**, so the check after it can see exactly what the build changed:
 
 ```
 node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs record --run-dir "<RUN_DIR>" --checkpoint build
-node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs config
 ```
 
-Pass the `capabilities` object that `config` prints. Exit code 2 means `.masterdevs/harness.json` is broken: show its one-line message and stop.
+If the manifest's plan pins patterns, check that none moved since it was approved:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/patterns.mjs pins --plan "<RUN_DIR>/plan.json"
+```
+
+Exit 1 names each pattern whose version or status changed. The plan stays as approved; tell the user which rule moved, and recommend re-planning (Step 5, Edit) when the change touches a step.
 
 ```
 Workflow({
@@ -177,7 +190,7 @@ Workflow({
           startFrom: "implement",
           approved: { research: <manifest.research>, plan: <manifest.plan> },
           userReviewers: [],            // the array in $PLAYBOOK_DIR/rosters/reviewers.user.json, or [] if absent or empty
-          capabilities: {…},            // from `harness.mjs config`
+          capabilities: {…},            // from Step 3
           pluginRoot: "<PLUGIN_ROOT>" } // lets the run use the repository's own tools, and keep checkpoints
 })
 ```

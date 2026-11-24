@@ -12,11 +12,14 @@ node "$PLUGIN_ROOT/scripts/codex-state.mjs" init --json
 
 Use the returned absolute paths for the run, requirements, plan, verification log, repository verification notes, and Playbook. Mutable state defaults to a stable repository-keyed directory under the system temp root, so it is shared by worktrees, stays inside the normal Codex sandbox, and never dirties the application worktree. A user may set an absolute writable `MASTERDEVS_DATA_DIR` when durable cross-repository learning is more important than zero-setup sandbox compatibility.
 
-Before loading Playbook knowledge, run the deterministic promotion gate:
+Before loading Playbook knowledge, see what waits for a person's yes, and read which optional capabilities this repository turned on:
 
 ```bash
-node "$PLUGIN_ROOT/scripts/playbook.mjs" --playbook-dir "<playbookDir>" --promote
+node "$PLUGIN_ROOT/scripts/playbook.mjs" --playbook-dir "<playbookDir>" --status
+node "$PLUGIN_ROOT/scripts/harness.mjs" config
 ```
+
+If the first lists proposed candidates, say so in one line (`3 lessons wait for your yes in $masterdevs-playbook`); never promote them here. Keep the `capabilities` from the second for the whole run; exit code 2 means `.masterdevs/harness.json` is broken: show its message and stop.
 
 For a continuation, execute `codex-state.mjs latest --status awaiting-approval,running,needs-attention --json`, read its `requirementsPath`, `planPath`, and `run.json`, and resume that run. Do not silently resume a completed run.
 
@@ -76,9 +79,11 @@ Run two read-only subagents in parallel:
 
 Contradictions and unreachable targets stop before implementation. Unverifiable criteria become plan-gate caveats.
 
+**Approved patterns** (only when `capabilities.patterns` is true). Tell the architect to run `node "$PLUGIN_ROOT/scripts/patterns.mjs" match --files <the files its steps touch> --text "<the problem>"` and read each match with `show <id>`. An approved repository pattern outranks the Playbook catalog and the gold lanes, and is never a reason to add structure the work does not need. It pins each pattern a step follows in `plan.patterns` as `{id, version, use, deviation}`; `deviation` is empty when the pattern is followed as written, else what departs and why. A matched exception permits a departure in its scope; a conflict whose `governs` is null is a deviation too. Nobody edits `.masterdevs/`.
+
 Fact-check every architect `claim` with a separate read-only subagent. It must run the stated check or a better one and return `verified`, `refuted`, or `unverifiable` with evidence. If any claim is refuted, ask the architect for a **correction, not a new plan**: give it the plan and the refuted claims with their evidence, and it returns `{rewrite, steps: [{number, step}], claims}` as its skill describes. Use the correction only when `rewrite` is false, it has at least one step, each `number` is a step of the plan, and no number repeats: put each returned step in its place, keep every other step, keep the verdict of each claim that was not refuted, and fact-check only the new `claims`. In every other case ask the architect for the complete revised plan and fact-check all of its claims again. Allow one such pass, and no further automatic revisions.
 
-Save the plan as `plan.json`, and save `{claimChecks, criteriaIssues, assumptions, liveCheck}` as `gate.json`.
+Save the plan as `plan.json`, and save `{claimChecks, criteriaIssues, assumptions, liveCheck}` as `gate.json`, adding `patterns` from the plan when the capability is on.
 
 ## 5. Approval gate
 
@@ -90,7 +95,9 @@ verification data source, surface every unverifiable criterion or claim and any 
 and summarize verified claims by count. Mention a corrected claim only if it changed the proposed
 design. A revision attempt alone does not establish that a refuted claim was resolved. Show each
 assumption with the answer the plan was built on, as the recommendation, and each `missing` need of
-the live check: the criteria that depend on it will end as not proven.
+the live check: the criteria that depend on it will end as not proven. Give a count of pinned patterns
+followed as written, and show each one with a `deviation` as a decision, recommending the pattern
+unless the reason holds.
 
 Ask the user to approve, edit, or reject. Stop the turn. Tell them that edits to `plan.json` are authoritative and that replying with `$masterdevs-feature continue` resumes implementation. Silence is not an answer.
 
@@ -104,13 +111,15 @@ On approval, reread `requirements.json` and `plan.json`; never rely on an earlie
 node "$PLUGIN_ROOT/scripts/harness.mjs" record --run-dir "<runDir>" --capability feature --checkpoint build
 ```
 
+If `plan.json` pins patterns, run `node "$PLUGIN_ROOT/scripts/patterns.mjs" pins --plan "<runDir>/plan.json"`. Exit 1 names each pattern whose version or status changed since approval: tell the user, and recommend re-planning when the change touches a step.
+
 **Prepare the live check first.** When `verifyMethod.needs` has an entry with status `prepare`, create it before any engineer starts. A need you cannot create becomes `missing`: tell the user at once, because the criteria that depend on it will end as not proven.
 
 Run at most two outer rounds. Only critical/high findings or failed verification may buy round two. Keep medium/low revisions for one final Polish pass.
 
 For each round:
 
-1. **Implement:** delegate one workspace-writing subagent explicitly using `$masterdevs-engineer`. Give it the path of `plan.json` on round one, or only approved blocking revisions on round two; relevant lessons, Playbook path, verification-notes path, and the instruction to run scoped tests only. It reads the plan from the file.
+1. **Implement:** delegate one workspace-writing subagent explicitly using `$masterdevs-engineer`. Give it the path of `plan.json` on round one, or only approved blocking revisions on round two; relevant lessons, Playbook path, verification-notes path, and the instruction to run scoped tests only. It reads the plan from the file, keeps the mandatory constraints of each pinned pattern (`patterns.mjs show <id>`), and records in its notes any departure the plan does not list, with the reason.
 2. **Refactor:** after implementation finishes, delegate a fresh `$masterdevs-engineer` subagent. It may read repository-wide for duplication but may edit only the feature scope. It applies behavior-preserving improvements and runs scoped tests. As its last action it runs the repository's own tools on the changed files and returns the three lists under `hygiene`:
 
    ```bash
@@ -119,7 +128,7 @@ For each round:
 
 3. **Verify and Review in parallel:**
    - A read-only verifier owns the full-suite gate and live success criteria. It reads repository verification notes and this run's verification log, runs the full suite at most once for the current tree fingerprint, and returns `{passed, results, failures, environmentIssues, needsApprovalFor, impossible, suiteFingerprint, liveProven}`. It may update only the two verification note files named by the parent. A failure of the environment — a service that is down, a missing credential, a suite that hangs — goes in `environmentIssues` with its evidence, never in `failures`.
-   - A read-only reviewer panel reviews only the changed code. Build it from `playbook/rosters/reviewers.codex.defaults.json` — `$masterdevs-reviewer` alone by default — plus any entries in `playbook/rosters/reviewers.codex.user.json`, where a user entry replaces a shipped default of the same `name`. Run the entries whose triggers match the change; an entry with no `triggers`, or with `lens: "all"`, always runs. If the user file is absent, empty, or unreadable, run the shipped defaults alone. Give each reviewer the hygiene report: for readability and complexity it reads only the functions under `review.over` and `review.sample`; security, performance and correctness still cover the whole change.
+   - A read-only reviewer panel reviews only the changed code. Build it from `playbook/rosters/reviewers.codex.defaults.json` — `$masterdevs-reviewer` alone by default — plus any entries in `playbook/rosters/reviewers.codex.user.json`, where a user entry replaces a shipped default of the same `name`. Run the entries whose triggers match the change; an entry with no `triggers`, or with `lens: "all"`, always runs. If the user file is absent, empty, or unreadable, run the shipped defaults alone. Give each reviewer the hygiene report: for readability and complexity it reads only the functions under `review.over` and `review.sample`; security, performance and correctness still cover the whole change. When `capabilities.patterns` is true, each reviewer also runs `patterns.mjs match` for the changed files and reports a second way to do what an approved pattern already does, code inconsistent with one, or a departure from a mandatory constraint that neither a pinned deviation nor a matched exception permits — citing the pattern id and constraint id, with the line.
 4. **Environment failures stop the round.** When `environmentIssues` is not empty, do not send an engineer at healthy code. Report each problem with its evidence, record `needs-attention`, and wait.
 5. **Verification fixes:** after review finishes, if verification failed for fixable behavior, run a fresh `$masterdevs-engineer` fix agent and reverify only those failures plus the full-suite fingerprint gate. At most two fix attempts. An impossible criterion stops immediately for the user.
 6. **Iterate:** partition results into `mustFix` (critical/high or failed verification), `polish` (safe medium/low), `conflicts` (approved-scope clash), and `deferred`. A conflict stops. Continue only when `mustFix` is nonempty or verification failed and a round remains.
@@ -128,7 +137,7 @@ Never run two workspace-writing agents concurrently. Never let a reviewer or ver
 
 ## 7. Polish and final checks
 
-Read the repository's capability flags with `node "$PLUGIN_ROOT/scripts/harness.mjs" config`. When `capabilities.quality` is true and verification passed, run **Quality** below instead of Polish. Otherwise:
+When `capabilities.quality` (read at the start) is true and verification passed, run **Quality** below instead of Polish. Otherwise:
 
 If safe medium/low revisions remain, run one fresh `$masterdevs-engineer` Polish agent. Skip anything that requires a design decision. Re-run the regression gate only if the tree fingerprint changed.
 
@@ -138,7 +147,7 @@ If verification fixes landed after review, run one final pass with the panel res
 
 An independent check of the working code, fixed in small checked batches. `$PLUGIN_ROOT/references/quality.md` holds the rubric, the finding fields, and the rules for what may be fixed without a person.
 
-1. **Evaluate:** a fresh read-only `$masterdevs-reviewer` reads `quality.md` and the change, with the requirements and plan as intent — never the implementer's notes — plus the medium/low review items to confirm or drop. It returns findings and a 1–5 score per dimension.
+1. **Evaluate:** a fresh read-only `$masterdevs-reviewer` reads `quality.md` and the change, with the requirements and plan as intent — never the implementer's notes — plus the medium/low review items to confirm or drop. With `capabilities.patterns` on, it checks the change against approved patterns as the reviewers do, citing pattern and constraint ids. It returns findings and a 1–5 score per dimension.
 2. **Triage in the parent:** drop `informational`; keep one finding per `rootCause` (the most severe) and never one whose root cause was already worked; sort by severity. A finding with `autonomous: false` is escalated, never fixed.
 3. **Fix in batches** of up to 3 findings, at most 6 batches, stopping after 2 failed batches in a row. For each batch a fresh `$masterdevs-engineer` first records a checkpoint, then follows the Fix section of `quality.md` and returns the ids it fixed, the ids it showed to be wrong with evidence, and whether its tests passed:
 

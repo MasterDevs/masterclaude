@@ -981,11 +981,13 @@ check('scrub patterns — real leaks match, ordinary technical prose does not', 
   ]
 })
 
-check('playbook/SKILL.md — seven modes, the gold lane fifth, upstream sixth, an escaped bug seventh', () => {
+check('playbook/SKILL.md — eight modes, the gold lane fifth, upstream sixth, an escaped bug seventh, repository patterns eighth', () => {
   const text = skill('playbook/SKILL.md')
   const modes = text.split('\n').filter((l) => l.startsWith('### '))
   return [
-    [modes.length === 7, `expected seven mode headings — found ${modes.length}`],
+    [modes.length === 8, `expected eight mode headings — found ${modes.length}`],
+    [/repository patterns/i.test(modes[7] || ''), `the eighth must curate repository patterns — got '${modes[7] || '(none)'}'`],
+    [/patterns\.mjs status/.test(text), 'mode 8 must move a pattern through patterns.mjs, never by hand'],
     [/gold/i.test(modes[4] || ''), `the fifth mode must be the gold lane — got '${modes[4] || '(none)'}'`],
     [/upstream/i.test(modes[5] || ''),
       `the sixth must send a promoted row upstream — got '${modes[5] || '(none)'}'`],
