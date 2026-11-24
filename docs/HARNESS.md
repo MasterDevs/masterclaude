@@ -67,6 +67,7 @@ fell short and why: `unavailable`, `skipped`, `uncertain`, `failed` or `error`.
 | Flag | What it adds | Where it connects |
 |---|---|---|
 | — | the base above | `harness.mjs record` after each workflow call; `harness.mjs protected` after the build |
+| `quality` | An independent quality check of the finished code, then fix batches of up to 3 findings. A reviewer who did not write a fix checks it; a fix that is not accepted is undone with `harness.mjs restore`. Nothing is committed. Also runs on its own as `/masterdevs:review fix`. | In `feature-loop.js`, in place of Polish; rubric and fix rules in `references/quality.md`; framework rules in the repository's `.masterdevs/quality/` |
 
 ## Adding a capability
 

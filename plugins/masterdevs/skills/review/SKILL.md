@@ -1,6 +1,6 @@
 ---
 name: review
-description: "Run the masterdevs review panel over your current changes — security, performance, design, and correctness in one adversarial pass, reported as decisions rather than code notes. Use when you want a review without running the whole feature loop: before pushing, before opening a PR, or on work you wrote by hand. Invoke as /masterdevs:review [what to focus on]."
+description: "Run the masterdevs review panel over your current changes — security, performance, design, and correctness in one adversarial pass, reported as decisions rather than code notes. Use when you want a review without running the whole feature loop: before pushing, before opening a PR, or on work you wrote by hand. Invoke as /masterdevs:review [what to focus on]; /masterdevs:review fix [against <base>] also makes the safe fixes, each one checked and undone when it is not accepted."
 ---
 
 # /masterdevs:review — the review panel, on its own
@@ -59,5 +59,30 @@ For a standalone review specifically:
 - **For the record:** medium and low, one line each. Do not expand them.
 - Close with the panel size and rough cost.
 
-Nothing here is applied. This command reviews; it does not fix. If the user wants the fixes made, say so
-and let them ask — or point them at `/masterdevs:feature` for a change large enough to want a plan.
+Nothing here is applied. This command reviews; it does not fix. If the user wants the fixes made, offer
+`/masterdevs:review fix` (below) — or point them at `/masterdevs:feature` for a change large enough to want
+a plan.
+
+## Fix mode — `/masterdevs:review fix [against <base>]`
+
+Improve working code on this branch without changing what it does: one independent quality check, then
+small fix batches, each checked by a reviewer who did not write it and put back when it is not accepted.
+Nothing is committed. The rubric and the fix rules are in `${CLAUDE_PLUGIN_ROOT}/references/quality.md`.
+
+1. Resolve `PLUGIN_ROOT`, `PLAYBOOK_DIR`, `ROSTER_PATH` and a new `RUN_DIR` exactly as
+   `${CLAUDE_PLUGIN_ROOT}/skills/feature/SKILL.md` Step 0 says, and the base as in Step 1 above.
+2. Run the workflow:
+
+   ```
+   Workflow({
+     scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflows/feature-loop.js",
+     args: { brief: "<what the change is for, as in Step 3>", playbookDir: "<PLAYBOOK_DIR>", rosterPath: "<ROSTER_PATH>",
+             runDir: "<RUN_DIR>", startFrom: "quality", base: "<base>", userReviewers: [], pluginRoot: "<PLUGIN_ROOT>" }
+   })
+   ```
+
+   Add `evaluateOnly: true` to report the findings with their scores and change nothing. It runs the test
+   suite once first; a failing suite means nothing is changed. To resume after a stop, relaunch with
+   `resumeFromRunId`.
+3. Save and read the results as the feature skill's Step 4 says, then report its `quality` field as its
+   Step 6 says, under the report rules above.

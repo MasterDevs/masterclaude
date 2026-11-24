@@ -1291,6 +1291,203 @@ const scenarios = [
   },
 ]
 
+// ── the quality stage (on when the repository's harness config turns on `quality`) ──
+const QARGS = { ...LOOP_ARGS, pluginRoot: '/plugin', capabilities: { quality: true } }
+const qf = (id, severity, o = {}) => ({ id, category: 'simplicity', severity, confidence: 'high', risk: 'low',
+  location: 'f.py:3', evidence: 'a wrapper nothing else calls', remediation: `inline the wrapper (${id})`,
+  rootCause: `cause of ${id}`, autonomous: true, ...o })
+const qeval = (findings) => ({ findings, dimensions: [{ name: 'simplicity', score: 3, evidence: 'one needless wrapper' }] })
+const idsIn = (p) => [...p.matchAll(/"id": "([^"]+)"/g)].map((m) => m[1])
+const qfix = (p, o = {}) => ({ applied: idsIn(p), rejected: [], testsPassed: true, changedFiles: ['f.py'], ...o })
+const qcheck = (p, o = {}) => ({ resolved: idsIn(p), newProblems: [], unauthorized: [], ...o })
+// A build that passes cleanly, so only the quality stage decides the outcome.
+const IMPL_NOTES = 'I chose the wrapper because the old helper felt risky'
+const qbuild = (l) =>
+  l.startsWith('implement') || l === 'polish' ? { ...impl, notes: IMPL_NOTES } : l.startsWith('refactor') ? refac :
+  l.startsWith('verify') ? vpass : l.startsWith('review') ? find(['low']) : iter({ polish: ['rename tmp to basket'] })
+const quality = (stage) => (l, p) =>
+  l.startsWith('quality:evaluate') ? stage.evaluate(l, p) :
+  l.startsWith('quality:fix') ? (stage.fix ? stage.fix(p, l) : qfix(p)) :
+  l.startsWith('quality:check') ? (stage.check ? stage.check(p, l) : qcheck(p)) :
+  l.startsWith('quality:revert') ? { done: true } : qbuild(l)
+const count = (calls, prefix) => calls.filter((c) => c.startsWith(prefix)).length
+
+scenarios.push(
+  {
+    name: 'quality off — the loop is unchanged: Polish runs and no quality agent is called',
+    args: LOOP_ARGS,
+    responder: qbuild,
+    expect: ({ result, calls }) => [
+      [calls.includes('polish'), 'Polish should run when quality is off'],
+      [count(calls, 'quality') === 0, 'no quality agent may run when the flag is off'],
+      [result.quality === undefined, 'no quality report when the flag is off'],
+    ],
+  },
+  {
+    name: 'quality on — overengineered code improves in one checked batch, and replaces Polish',
+    args: QARGS,
+    responder: quality({ evaluate: (l) => l === 'quality:evaluate:1' ? qeval([qf('Q1', 'medium'), qf('Q2', 'low')]) : qeval([]) }),
+    expect: ({ result, calls, prompts, agentTypes }) => [
+      [result.outcome === 'passed', `outcome should be passed, got ${result.outcome}`],
+      [!calls.includes('polish'), 'Polish must not run when the quality stage replaces it'],
+      [result.quality.batches.length === 1 && result.quality.batches[0].status === 'accepted', 'the batch should be accepted'],
+      [result.polishApplied.length === 2 && /inline the wrapper/.test(result.polishApplied[0]), 'accepted fixes reach the regression net'],
+      [calls.includes('verify:final'), 'accepted fixes must get the final regression net'],
+      [count(calls, 'quality:evaluate') === 2, 'a round that changed code is evaluated once more'],
+      [prompts['quality:evaluate:1'].includes('rename tmp to basket'), "the reviewer's smaller items reach the evaluator"],
+      [!prompts['quality:evaluate:1'].includes(IMPL_NOTES) && !prompts['quality:evaluate:1'].includes("Prior agent's notes"),
+        "the evaluator must not see the implementer's reasoning"],
+      [agentTypes['quality:evaluate:1'] === 'masterdevs:reviewer' && agentTypes['quality:check:1.1'] === 'masterdevs:reviewer',
+        'evaluation and the check are independent of the engineer'],
+      [prompts['quality:fix:1.1'].includes('harness.mjs record --checkpoint quality-1'), 'a checkpoint comes before the first edit'],
+      [prompts['quality:check:1.1'].includes('harness.mjs changed --since quality-1'), 'the check reads exactly what the batch changed'],
+    ],
+  },
+  {
+    name: 'quality — a fix that breaks tests is corrected on the second attempt',
+    args: QARGS,
+    responder: quality({
+      evaluate: (l) => l === 'quality:evaluate:1' ? qeval([qf('Q1', 'medium')]) : qeval([]),
+      fix: (p, l) => qfix(p, { testsPassed: l !== 'quality:fix:1.1' }),
+    }),
+    expect: ({ result, prompts }) => [
+      [result.quality.batches[0].status === 'accepted' && result.quality.batches[0].attempts === 2, 'the second attempt should be accepted'],
+      [prompts['quality:fix:1.2'].includes('the tests for the changed code failed'), 'the retry is told why'],
+      [!prompts['quality:fix:1.2'].includes('record --checkpoint'), 'the retry keeps the original checkpoint'],
+      [result.outcome === 'passed', `outcome should be passed, got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'quality — a fix that keeps failing is put back, and the finding stays open',
+    args: QARGS,
+    responder: quality({ evaluate: () => qeval([qf('Q1', 'medium')]), fix: (p) => qfix(p, { testsPassed: false }) }),
+    expect: ({ result, calls, prompts }) => [
+      [calls.includes('quality:revert:1'), 'a batch that is not accepted must be undone'],
+      [prompts['quality:revert:1'].includes('harness.mjs restore --to quality-1'), 'undo goes back to the batch checkpoint'],
+      [result.quality.batches[0].status === 'reverted', `status should be reverted, got ${result.quality.batches[0].status}`],
+      [result.outcome === 'needs-attention', `an open medium finding is not passed, got ${result.outcome}`],
+      [result.quality.needsYou.some((f) => f.id === 'Q1'), 'the open finding is named for the user'],
+      [count(calls, 'quality:evaluate') === 1, 'nothing was accepted, so no second evaluation'],
+    ],
+  },
+  {
+    name: 'quality — a batch that cannot be put back is never reported as passed',
+    args: QARGS,
+    responder: (l, p) => l.startsWith('quality:revert') ? { done: false }
+      : quality({ evaluate: () => qeval([qf('Q1', 'low')]), fix: (pp) => qfix(pp, { testsPassed: false }) })(l, p),
+    expect: ({ result }) => [
+      [result.quality.batches[0].status === 'revert-failed', 'the failed undo is recorded'],
+      [result.outcome === 'needs-attention', `outcome should be needs-attention, got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'quality — a change to a public interface is escalated, never fixed',
+    args: QARGS,
+    responder: quality({ evaluate: () => qeval([
+      qf('Q1', 'high', { autonomous: false, decision: 'change the public order endpoint?' }),
+      qf('Q2', 'medium', { autonomous: false }),
+    ]) }),
+    expect: ({ result, calls }) => [
+      [count(calls, 'quality:fix') === 0, 'an escalated finding must not be fixed'],
+      [result.quality.escalated.length === 2, 'both are reported'],
+      [result.outcome === 'needs-attention', `a high escalation needs the user, got ${result.outcome}`],
+      [result.quality.needsYou.map((f) => f.id).join() === 'Q1', 'only the high one blocks; the medium one is reported'],
+    ],
+  },
+  {
+    name: 'quality — two evaluations that disagree cannot send the code back and forth',
+    args: QARGS,
+    responder: quality({ evaluate: (l) => qeval([qf('Q1', 'medium', l === 'quality:evaluate:1'
+      ? { rootCause: 'the extra wrapper' } : { rootCause: ' The extra wrapper', remediation: 'put the wrapper back' })]) }),
+    expect: ({ result, calls, prompts }) => [
+      [count(calls, 'quality:fix') === 1, `a root cause is worked once; got ${count(calls, 'quality:fix')} fix calls`],
+      [prompts['quality:evaluate:2'].includes('- the extra wrapper'), 'the second evaluation is told what was already worked'],
+      [result.outcome === 'passed', `outcome should be passed, got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'quality — healthy code is left alone',
+    args: QARGS,
+    responder: quality({ evaluate: () => qeval([]) }),
+    expect: ({ result, calls }) => [
+      [count(calls, 'quality:fix') === 0, 'no findings, no edits'],
+      [!calls.includes('verify:final'), 'nothing changed, so no regression net'],
+      [result.outcome === 'passed', `outcome should be passed, got ${result.outcome}`],
+      [result.quality.rounds === 1 && result.quality.dimensions.length === 1, 'the scores are still reported'],
+    ],
+  },
+  {
+    name: 'quality — a finding the engineer shows to be wrong is rejected, with no check and no undo',
+    args: QARGS,
+    responder: quality({
+      evaluate: () => qeval([qf('Q1', 'medium')]),
+      fix: () => ({ applied: [], rejected: [{ id: 'Q1', evidence: 'the wrapper is the documented extension point' }],
+        testsPassed: true, changedFiles: [] }),
+    }),
+    expect: ({ result, calls }) => [
+      [count(calls, 'quality:check') === 0 && count(calls, 'quality:revert') === 0, 'nothing changed, so nothing to check or undo'],
+      [result.quality.rejected.length === 1 && result.quality.batches[0].status === 'rejected', 'the rejection is recorded with its evidence'],
+      [result.outcome === 'passed', `a refuted finding does not block, got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'quality — a weakened test is not accepted, and the engineer is told why',
+    args: QARGS,
+    responder: quality({
+      evaluate: (l) => l === 'quality:evaluate:1' ? qeval([qf('Q1', 'medium')]) : qeval([]),
+      check: (p, l) => qcheck(p, l === 'quality:check:1.1' ? { unauthorized: ['loosened the assertion in test_totals'] } : {}),
+    }),
+    expect: ({ result, prompts }) => [
+      [prompts['quality:fix:1.2'].includes('not asked for: loosened the assertion in test_totals'), 'the retry names the problem'],
+      [result.quality.batches[0].attempts === 2, 'the first attempt must not be accepted'],
+    ],
+  },
+  {
+    name: 'quality — the batch limit leaves the rest open, and the run does not report passed',
+    args: QARGS,
+    responder: quality({ evaluate: (l) => l === 'quality:evaluate:1'
+      ? qeval(Array.from({ length: 19 }, (_, i) => qf(`Q${i + 1}`, 'medium'))) : qeval([]) }),
+    expect: ({ result }) => [
+      [result.quality.batches.length === 6, `at most 6 batches, got ${result.quality.batches.length}`],
+      [result.quality.open.map((f) => f.id).join() === 'Q19', 'the finding past the limit stays open'],
+      [result.polishApplied.length === 18, `18 accepted fixes, got ${result.polishApplied.length}`],
+      [result.outcome === 'needs-attention', `outcome should be needs-attention, got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'quality on without the plugin folder — Polish runs as before',
+    args: { ...QARGS, pluginRoot: undefined },
+    responder: qbuild,
+    expect: ({ calls }) => [
+      [calls.includes('polish') && count(calls, 'quality') === 0, 'without checkpoints there is no quality stage, so Polish runs'],
+    ],
+  },
+  {
+    name: 'standalone quality check — a failing baseline means nothing is changed',
+    args: { brief: 'tidy the orders module', playbookDir: '/pb', runDir: '/run', startFrom: 'quality', base: 'main',
+      pluginRoot: '/plugin', userReviewers: [] },
+    responder: (l) => l === 'verify:baseline' ? { ...vpass, passed: false, failures: ['test_totals fails'] } : qbuild(l),
+    expect: ({ result, calls }) => [
+      [calls[0] === 'verify:baseline', `the baseline comes first, got ${calls[0]}`],
+      [count(calls, 'implement') === 0 && count(calls, 'quality') === 0, 'no build, and no quality change on a red baseline'],
+      [result.outcome === 'needs-attention', `outcome should be needs-attention, got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'standalone quality check, evaluate only — findings are reported, nothing is edited',
+    args: { brief: 'tidy the orders module', playbookDir: '/pb', runDir: '/run', startFrom: 'quality', base: 'main',
+      pluginRoot: '/plugin', userReviewers: [], evaluateOnly: true },
+    responder: quality({ evaluate: () => qeval([qf('Q1', 'medium')]) }),
+    expect: ({ result, calls, prompts }) => [
+      [calls.join() === 'verify:baseline,quality:evaluate:1', `only the baseline and one evaluation, got ${calls.join()}`],
+      [prompts['quality:evaluate:1'].includes('git diff main'), 'the evaluation covers the branch since its base'],
+      [result.quality.open.length === 1, 'the finding is reported'],
+      [result.outcome === 'needs-attention', `open findings are not passed, got ${result.outcome}`],
+    ],
+  },
+)
+
+
 // ── runner ──────────────────────────────────────────────────────────────────
 let failed = 0
 for (const s of scenarios) {

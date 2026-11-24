@@ -35,7 +35,7 @@ const ARTIFACTS = Object.keys(LABELS)
 // (debug data, previews) stays out, so the file keeps a stable shape.
 const CHANGES_FIELDS = ['outcome', 'verifyPassed', 'liveProven', 'results', 'unresolvedBlocking', 'conflicts',
   'impossibleCriteria', 'environmentIssues', 'escalations', 'agentFailures', 'verifyNeedsApproval', 'refactors',
-  'hygiene', 'changedFiles', 'reason', 'failedAgent', 'notes']
+  'hygiene', 'quality', 'changedFiles', 'reason', 'failedAgent', 'notes']
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 

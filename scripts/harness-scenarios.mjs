@@ -166,6 +166,30 @@ try {
     assert.deepEqual(r.json.changed, [])
   })
 
+  scenario('restore puts a rejected batch back exactly: edits undone, new files removed, deleted files back', () => {
+    const repo = newRepo({ 'src/orders.js': 'v1\n', 'src/totals.js': 'keep\n' })
+    write(repo, { 'src/draft.js': 'uncommitted before the batch\n' })
+    const runDir = path.join(scratch, 'run-restore')
+    run(repo, 'record', '--run-dir', runDir, '--checkpoint', 'quality-1')
+    const head = git(repo, 'rev-parse', 'HEAD')
+    write(repo, { 'src/orders.js': 'v2\n', 'src/new-helper.js': 'added by the batch\n' })
+    fs.rmSync(path.join(repo, 'src/totals.js'))
+    const changed = run(repo, 'changed', '--run-dir', runDir, '--since', 'quality-1').json.changes
+    assert.deepEqual(changed, [{ status: 'A', file: 'src/new-helper.js' }, { status: 'M', file: 'src/orders.js' },
+      { status: 'D', file: 'src/totals.js' }])
+    const r = run(repo, 'restore', '--run-dir', runDir, '--to', 'quality-1')
+    assert.equal(r.status, 0)
+    assert.equal(fs.readFileSync(path.join(repo, 'src/orders.js'), 'utf8'), 'v1\n')
+    assert.equal(fs.readFileSync(path.join(repo, 'src/totals.js'), 'utf8'), 'keep\n')
+    assert.equal(fs.existsSync(path.join(repo, 'src/new-helper.js')), false)
+    // Work that was there before the checkpoint survives; nothing was committed or staged.
+    assert.equal(fs.readFileSync(path.join(repo, 'src/draft.js'), 'utf8'), 'uncommitted before the batch\n')
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), head)
+    assert.equal(git(repo, 'diff', '--cached', '--name-only'), '')
+    assert.deepEqual(run(repo, 'changed', '--run-dir', runDir, '--since', 'quality-1').json.changes, [])
+    assert.equal(run(repo, 'restore', '--run-dir', runDir, '--to', 'nope').status, 2)
+  })
+
   scenario('record writes a valid execution.json; protected without a checkpoint is a usage error', () => {
     const repo = newRepo()
     const runDir = path.join(scratch, 'run-record')

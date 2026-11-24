@@ -28,6 +28,11 @@ export const meta = {
 //   startFrom: 'plan', approved: {research}, comments: [text] — revise the plan, then stop at the gate again.
 // Optional on the second call (startFrom: 'implement'):
 //   pluginRoot: this plugin's folder, so agents can run its scripts (hygiene.mjs).
+// Optional on any build call:
+//   capabilities: {quality: true, ...} — the repository's `.masterdevs/harness.json` flags, already read.
+//                  `quality` replaces Polish with an independent quality check and checked fix batches.
+// A standalone quality check of an existing branch (no research, plan or build):
+//   startFrom: 'quality', base: <ref>, evaluateOnly?: true — needs pluginRoot and runDir.
 // Optional on the first call:
 //   persist: true  — also have one agent write requirements.json and plan.json into runDir. The skill
 //                  normally copies them out of the run's own records at no model cost; this is the
@@ -60,6 +65,11 @@ const MAX_ITERATIONS = 2       // outer Implement→Refactor→(Verify ∥ Revie
 const MAX_VERIFY_FIX = 2       // inner Verify↔Implement loop
 const MAX_PLAN_REVISIONS = 1   // Plan↔fact-check loop, before the human ever sees the plan
 const BLOCKING = new Set(['critical', 'high'])
+// The quality stage's limits: evaluation rounds, findings per fix batch, fix attempts per batch, batches
+// per run, and failed batches in a row before it stops trying. A root cause is worked at most once, so
+// two evaluations that disagree cannot send the code back and forth.
+const QUALITY = { rounds: 2, batchSize: 3, attempts: 2, maxBatches: 6, failedInARow: 2 }
+const SEVERITY_RANK = { critical: 0, high: 1, medium: 2, low: 3, informational: 4 }
 // The approved artifacts are the agents' structured results, stored as JSON: one copy, written once.
 // They used to be written three times — the structured result, a readable file, and that file's
 // trailing JSON block — and the time a planning step takes follows the amount its model writes.
@@ -514,6 +524,57 @@ const FINDINGS_SCHEMA = {
   },
 }
 
+// The quality stage's three agents: evaluate, fix one batch, check that batch's fix.
+const QUALITY_SEVERITY = { type: 'string', enum: Object.keys(SEVERITY_RANK) }
+const QUALITY_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['findings', 'dimensions'],
+  properties: {
+    findings: { type: 'array', items: {
+      type: 'object', additionalProperties: false,
+      required: ['id', 'category', 'severity', 'confidence', 'risk', 'location', 'evidence', 'remediation', 'rootCause', 'autonomous'],
+      properties: {
+        id: { type: 'string' }, category: { type: 'string' }, severity: QUALITY_SEVERITY,
+        confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+        risk: { type: 'string', enum: ['low', 'medium', 'high'] },   // of the fix, not of the defect
+        location: { type: 'string' }, evidence: { type: 'string' }, remediation: { type: 'string' },
+        rootCause: { type: 'string' },     // two symptoms of one cause are one finding
+        autonomous: { type: 'boolean' },   // false: a person decides (see references/quality.md)
+        decision: { type: 'string' },      // what that person must decide
+      },
+    } },
+    dimensions: { type: 'array', items: {   // a 1–5 score per dimension, with evidence; never a gate
+      type: 'object', additionalProperties: false, required: ['name', 'score', 'evidence'],
+      properties: { name: { type: 'string' }, score: { type: 'integer' }, evidence: { type: 'string' } },
+    } },
+  },
+}
+const QUALITY_FIX_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['applied', 'rejected', 'testsPassed', 'changedFiles'],
+  properties: {
+    applied: { type: 'array', items: { type: 'string' } },   // ids fixed
+    rejected: { type: 'array', items: {                        // ids the engineer showed to be wrong
+      type: 'object', additionalProperties: false, required: ['id', 'evidence'],
+      properties: { id: { type: 'string' }, evidence: { type: 'string' } },
+    } },
+    testsPassed: { type: 'boolean' },
+    changedFiles: { type: 'array', items: { type: 'string' } },
+    notes: { type: 'string' },
+    escalations: ESCALATIONS,
+    punted: PUNTED,
+  },
+}
+const QUALITY_CHECK_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['resolved', 'newProblems', 'unauthorized'],
+  properties: {
+    resolved: { type: 'array', items: { type: 'string' } },
+    newProblems: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['severity', 'summary'],
+      properties: { severity: QUALITY_SEVERITY, summary: { type: 'string' } },
+    } },
+    unauthorized: { type: 'array', items: { type: 'string' } },
+  },
+}
+
 const ITERATE_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['decision', 'mustFix', 'polish', 'conflicts', 'deferred'],
   properties: {
@@ -711,7 +772,12 @@ const commentsBlock = (file) => (!reviewComments.length || !file) ? `` :
   `Where you cannot do what a comment asks, say so in \`summary\` with the reason — never drop one ` +
   `silently.\n\n`
 
-if (startFrom === 'implement') {
+if (startFrom === 'quality') {
+  // ── A standalone quality check of an existing branch: the brief is the intent; nothing is planned ──
+  research = { requirements: brief, openQuestions: [], successCriteria: [],
+    verifyMethod: { approach: 'run the test suite', dataSource: 'this checkout', liveCheck: 'none', needs: [], riskySteps: [] } }
+  plan = { summary: brief, steps: [] }
+} else if (startFrom === 'implement') {
   // ── Resume after plan approval: use the artifacts the skill already read, else load them ──
   phase('Plan')
   let loaded = (approved && approved.research && approved.plan) ? approved : null
@@ -1138,7 +1204,7 @@ const liveNeedsBlock =
       `Do not prove it against some other data or service instead.\n\n`
     : ``)
 
-while (iteration < MAX_ITERATIONS) {
+while (startFrom !== 'quality' && iteration < MAX_ITERATIONS) {
   iteration++
 
   // ── Implement ──
@@ -1412,7 +1478,10 @@ while (iteration < MAX_ITERATIONS) {
 // the user, so this code is likely to move again. Polish costs a real agent (~150-250K tokens observed).
 let polishApplied = []
 let polishTouchedTree = false      // a polish agent that edited and THEN blocked still dirties the tree
-if (polish.length && !conflicts.length && !impossibleCriteria.length && !environmentIssues.length) {
+const quality = startFrom === 'quality' || !!(input.capabilities && input.capabilities.quality)
+const qualityReady = quality && !!input.pluginRoot && !!runDir
+if (quality && !qualityReady) log('quality: skipped — it needs pluginRoot and runDir to keep checkpoints; Polish runs instead')
+if (!qualityReady && polish.length && !conflicts.length && !impossibleCriteria.length && !environmentIssues.length) {
   phase('Polish')
   const pol = collect(await agent(
     `Apply ONLY these low-risk revisions to the existing implementation in the current worktree, then report ` +
@@ -1433,6 +1502,156 @@ if (polish.length && !conflicts.length && !impossibleCriteria.length && !environ
     }
   }
 }
+
+// ── Quality: an independent check of the working code, fixed in small checked batches ──
+// Replaces Polish when the repository turns it on. The evaluator gets the approved intent and the code,
+// never the implementer's notes, so it judges what was built rather than what was meant. Each batch is
+// fixed by one engineer, checked by a reviewer who did not write the fix, and put back exactly as it was
+// when it is not accepted. Only code that passed its functional verification is touched.
+const qualityReport = { rounds: 0, dimensions: [], batches: [], escalated: [], rejected: [], open: [] }
+const harness = (rest) => `node ${input.pluginRoot}/scripts/harness.mjs ${rest} --run-dir ${runDir}`
+const qualityRef = `${input.pluginRoot}/references/quality.md`
+
+// One finding per root cause (the most severe), none already worked, most severe first; then split what
+// the engineer may fix alone from what a person decides.
+const triage = (findings, seen) => {
+  const byCause = new Map()
+  for (const f of findings || []) {
+    if (f.severity === 'informational') continue
+    const key = (f.rootCause || f.id).trim().toLowerCase()
+    if (seen.has(key)) continue
+    const prev = byCause.get(key)
+    if (!prev || SEVERITY_RANK[f.severity] < SEVERITY_RANK[prev.severity]) byCause.set(key, f)
+  }
+  for (const key of byCause.keys()) seen.add(key)
+  const list = [...byCause.values()].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+  return { fix: list.filter((f) => f.autonomous), escalate: list.filter((f) => !f.autonomous) }
+}
+
+async function fixBatch(batch, n) {
+  const checkpoint = `quality-${n}`
+  const ids = batch.map((f) => f.id)
+  let feedback = []
+  let rejected = []
+  for (let attempt = 1; attempt <= QUALITY.attempts; attempt++) {
+    const fix = collect(await agent(
+      (attempt === 1
+        ? `Before any edit, record a checkpoint so this batch can be undone:\n  ${harness(`record --checkpoint ${checkpoint}`)}\n\n`
+        : `Your fix for these findings was not accepted:\n${feedback.map((x) => `- ${x}`).join('\n')}\n` +
+          `Correct it. Do not record another checkpoint.\n\n`) +
+      `Read ${qualityRef} and follow its Fix section for these findings:\n${JSON.stringify(batch, null, 2)}\n\n` +
+      `Report the ids you fixed in \`applied\`, and each one you showed to be wrong in \`rejected\` with the ` +
+      `evidence.` + TEST_SCOPE_RULE + CHANNELS,
+      { label: `quality:fix:${n}.${attempt}`, phase: 'Quality', agentType: 'masterdevs:engineer', model: 'sonnet', schema: QUALITY_FIX_SCHEMA }
+    ))
+    if (!fix) { noAnswer(`quality:fix:${n}.${attempt}`); break }
+    changedFiles = merge(changedFiles, fix.changedFiles)
+    rejected = fix.rejected || []
+    const applied = batch.filter((f) => fix.applied.includes(f.id))
+    if (!applied.length) return { batch: n, findings: ids, status: 'rejected', attempts: attempt, resolved: [], rejected }
+    const check = await agent(
+      `An engineer just changed working code to fix the quality findings below. You did not write the fix: ` +
+      `check it. See exactly what changed with\n  ${harness(`changed --since ${checkpoint}`)}\nand read those ` +
+      `files (\`git diff\` for the edited ones). Report \`resolved\`: the ids the code now really fixes; ` +
+      `\`newProblems\`: defects these edits introduced, not older ones; \`unauthorized\`: any edit beyond ` +
+      `what the findings asked, any change in behavior, any weakened test or protected file.\n\n` +
+      `Findings:\n${JSON.stringify(applied, null, 2)}` + CONTEXT_DISCIPLINE,
+      { label: `quality:check:${n}.${attempt}`, phase: 'Quality', agentType: 'masterdevs:reviewer', model: 'sonnet', schema: QUALITY_CHECK_SCHEMA }
+    )
+    if (!check) { noAnswer(`quality:check:${n}.${attempt}`); break }
+    const problems = check.newProblems.filter((p) => SEVERITY_RANK[p.severity] <= SEVERITY_RANK.medium)
+    if (fix.testsPassed && !problems.length && !check.unauthorized.length) {
+      return { batch: n, findings: ids, status: 'accepted', attempts: attempt, resolved: check.resolved, rejected }
+    }
+    feedback = [...(fix.testsPassed ? [] : ['the tests for the changed code failed']),
+      ...problems.map((p) => `${p.severity}: ${p.summary}`), ...check.unauthorized.map((u) => `not asked for: ${u}`)]
+  }
+  const back = await agent(
+    `Run this command from the worktree root, exactly as written:\n  ${harness(`restore --to ${checkpoint}`)}\n` +
+    `Return {done: true} when it exits 0, otherwise {done: false}. Change nothing else.`,
+    { label: `quality:revert:${n}`, phase: 'Quality', agentType: 'general-purpose', model: 'sonnet',
+      schema: { type: 'object', additionalProperties: false, required: ['done'], properties: { done: { type: 'boolean' } } } }
+  )
+  if (!back) noAnswer(`quality:revert:${n}`)
+  return { batch: n, findings: ids, status: back && back.done ? 'reverted' : 'revert-failed', attempts: QUALITY.attempts,
+    resolved: [], rejected, feedback }
+}
+
+if (startFrom === 'quality' && qualityReady) {
+  // The code has to work before it is improved, and a later failure has to be news, not old debt.
+  phase('Verify')
+  const baseline = await agent(
+    `Run the repository's full test suite ONCE on the code as it stands. This is the baseline a quality ` +
+    `check compares against: report what passes and what already fails, and change nothing.` +
+    SHARED_STATE_RULE + `\n` + verifyMemory + SUITE_GATE_RULE + CONTEXT_DISCIPLINE,
+    { label: 'verify:baseline', phase: 'Verify', agentType: 'general-purpose', model: 'sonnet', schema: VERIFY_SCHEMA }
+  )
+  if (!baseline) noAnswer('verify:baseline')
+  if (baseline) {
+    verifyPassed = !!baseline.passed
+    lastResults = baseline.results || []
+    environmentIssues = baseline.environment || []
+    if (baseline.suiteFingerprint) suiteGreen = baseline.suiteFingerprint
+  }
+}
+
+if (qualityReady && verifyPassed && !conflicts.length && !impossibleCriteria.length && !environmentIssues.length) {
+  const seen = new Set()
+  const worked = new Map()   // every finding sent to an engineer, by id
+  const scope = startFrom === 'quality'
+    ? `everything that differs from ${input.base || 'the default branch'}, committed or not (\`git diff ${input.base || 'HEAD'}\`, \`git status\`)`
+    : `these files: ${changedFiles.join(', ')}`
+  let batchNo = 0
+  let failedInARow = 0
+  for (let round = 1; round <= QUALITY.rounds; round++) {
+    phase('Quality')
+    const ev = await agent(
+      `Evaluate the quality of this working change. Read ${qualityRef} first and follow its Evaluate and ` +
+      `Each finding sections.\n\nThe change: ${scope}.\n\nWhat it is for:\n${research.requirements}\n\n` +
+      (plan.steps.length ? `The approved plan (to judge deviations from it):\n${planBlock}\n\n` : ``) +
+      (round === 1 && polish.length
+        ? `A reviewer flagged these smaller items. Check each against the code and report it only if it holds:\n` +
+          polish.map((r) => `- ${r}`).join('\n') + `\n\n`
+        : ``) +
+      (seen.size ? `Already worked — do not report these root causes again:\n${[...seen].map((k) => `- ${k}`).join('\n')}\n\n` : ``) +
+      CONTEXT_DISCIPLINE,
+      { label: `quality:evaluate:${round}`, phase: 'Quality', agentType: 'masterdevs:reviewer', model: 'opus', schema: QUALITY_SCHEMA }
+    )
+    if (!ev) { noAnswer(`quality:evaluate:${round}`); break }
+    qualityReport.rounds = round
+    if (ev.dimensions.length) qualityReport.dimensions = ev.dimensions
+    // Ids restart each round; the round number keeps them distinct.
+    const found = round === 1 ? ev.findings : ev.findings.map((f) => ({ ...f, id: `${f.id}/${round}` }))
+    const { fix, escalate } = triage(found, seen)
+    for (const f of fix) worked.set(f.id, f)
+    qualityReport.escalated.push(...escalate)
+    if (input.evaluateOnly) { qualityReport.open.push(...fix); break }
+    if (!fix.length) break   // converged: nothing new worth changing
+    let accepted = 0
+    for (let i = 0; i < fix.length; i += QUALITY.batchSize) {
+      const batch = fix.slice(i, i + QUALITY.batchSize)
+      if (batchNo >= QUALITY.maxBatches || failedInARow >= QUALITY.failedInARow) { qualityReport.open.push(...batch); continue }
+      const result = await fixBatch(batch, ++batchNo)
+      qualityReport.batches.push(result)
+      const settled = new Set([...result.resolved, ...result.rejected.map((r) => r.id)])
+      qualityReport.open.push(...batch.filter((f) => !settled.has(f.id)))
+      qualityReport.rejected.push(...result.rejected)
+      if (result.status === 'accepted') { accepted++; failedInARow = 0 } else if (result.status !== 'rejected') failedInARow++
+    }
+    if (!accepted) break
+  }
+  // Accepted fixes reach the same regression net and stale-review rules Polish edits did.
+  polishApplied = qualityReport.batches.filter((b) => b.status === 'accepted')
+    .flatMap((b) => b.resolved.map((id) => `${id}: ${(worked.get(id) || {}).remediation || 'quality fix'}`))
+  polishTouchedTree = qualityReport.batches.some((b) => b.status !== 'rejected')
+}
+// What still needs a person: an unfixed finding of medium or worse, an escalated one of high or worse,
+// or a batch whose files could not be put back.
+const qualityOpen = [
+  ...qualityReport.open.filter((f) => SEVERITY_RANK[f.severity] <= SEVERITY_RANK.medium),
+  ...qualityReport.escalated.filter((f) => SEVERITY_RANK[f.severity] <= SEVERITY_RANK.high),
+]
+const qualityUnsafe = qualityReport.batches.some((b) => b.status === 'revert-failed')
 
 // Final regression net over anything that landed after the last suite gate. Only polish edits can land
 // there: the verify fix loop always ENDS with a fresh verify — its own suite run — after the last fix,
@@ -1494,6 +1713,7 @@ const unresolvedBlocking = lastFindings.filter((f) => BLOCKING.has(f.severity))
 const liveProven = !liveRequired || ranLive
 const clean = verifyPassed && unresolvedBlocking.length === 0 && conflicts.length === 0
   && impossibleCriteria.length === 0 && environmentIssues.length === 0 && agentFailures.length === 0
+  && qualityOpen.length === 0 && !qualityUnsafe
 
 return {
   outcome: !clean ? 'needs-attention' : (liveProven ? 'passed' : 'not-proven'),
@@ -1518,6 +1738,7 @@ return {
   polishApplied,              // medium/low revisions batched and applied once, without re-review
   deferred,                   // recorded, intentionally not addressed
   unresolvedBlocking,         // high/critical findings still open after the cap
+  quality: quality ? { ...qualityReport, needsYou: qualityOpen } : undefined,
   agentFailures,              // agents that got no answer from their model — their checks did not happen
   requirementsPath: reqPath,
   planPath: planFilePath,

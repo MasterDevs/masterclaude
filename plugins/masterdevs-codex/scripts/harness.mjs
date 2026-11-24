@@ -7,6 +7,8 @@
 //   node harness.mjs validate  <kind> <file>                       # check a record against its shape
 //   node harness.mjs record    --run-dir <dir> [--capability <name>] [--outcome <word>] [--checkpoint <label>] [--repo <dir>]
 //   node harness.mjs protected --run-dir <dir> [--since <label>] [--plan <plan.json>] [--repo <dir>]
+//   node harness.mjs changed   --run-dir <dir> --since <label> [--repo <dir>]   # files changed since a checkpoint
+//   node harness.mjs restore   --run-dir <dir> --to <label> [--repo <dir>]      # put the files back to a checkpoint
 //
 // Every capability is OFF until `.masterdevs/harness.json` turns it on, so a repository without that
 // file runs the feature loop exactly as before. Unknown keys are refused: a typo would otherwise turn a
@@ -64,6 +66,12 @@ export function treeFingerprint(repo) {
   } finally {
     fs.rmSync(index, { force: true })
   }
+}
+
+const fingerprintNow = (repo) => {
+  const now = treeFingerprint(repo)
+  if (!now) throw new UsageError('cannot fingerprint the worktree')
+  return now
 }
 
 // ── Globs ───────────────────────────────────────────────────────────────────
@@ -294,15 +302,43 @@ export function updateExecution(prev, { capability, outcome, checkpoint, head, t
   return rec
 }
 
-// ── Protected files ─────────────────────────────────────────────────────────
+// ── Changes since a checkpoint ──────────────────────────────────────────────
 
-// Files changed between two worktree fingerprints that match a protected glob. A file a plan step
-// names is not reported: approving the plan was the authority to change it.
-export function protectedChanges(repo, fromTree, toTree, globs, allowed = []) {
-  const r = git(repo, ['diff-tree', '-r', '--name-only', '-z', fromTree, toTree])
+// [{status, file}] between two worktree fingerprints: A added, M modified, D deleted, T type changed.
+export function changesBetween(repo, fromTree, toTree) {
+  const r = git(repo, ['diff-tree', '-r', '--no-renames', '--name-status', '-z', fromTree, toTree])
   if (!r.ok) throw new UsageError(`cannot compare ${fromTree} with ${toTree}`)
+  const parts = zsplit(r.out)
+  const out = []
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ status: parts[i], file: parts[i + 1] })
+  return out
+}
+
+// Files changed between two fingerprints that match a protected glob. A file a plan step names is not
+// reported: approving the plan was the authority to change it.
+export function protectedChanges(repo, fromTree, toTree, globs, allowed = []) {
   const allow = new Set(allowed)
-  return zsplit(r.out).filter((f) => !allow.has(f) && globs.some((g) => globMatch(g, f))).sort()
+  return changesBetween(repo, fromTree, toTree).map((c) => c.file)
+    .filter((f) => !allow.has(f) && globs.some((g) => globMatch(g, f))).sort()
+}
+
+// Puts every file back the way the checkpoint saw it, and removes files created since. Git objects
+// hold the checkpoint, so nothing is committed and the branch, HEAD and real index are left alone.
+export function restoreTree(repo, tree) {
+  const changes = changesBetween(repo, tree, fingerprintNow(repo))
+  const index = path.join(os.tmpdir(), `masterdevs-restore-${process.pid}-${Date.now()}`)
+  try {
+    const env = { GIT_INDEX_FILE: index }
+    if (!git(repo, ['read-tree', tree], env).ok) throw new UsageError(`cannot read checkpoint tree ${tree}`)
+    const back = changes.filter((c) => c.status !== 'A').map((c) => c.file)
+    if (back.length && !git(repo, ['checkout-index', '-f', '--', ...back], env).ok) {
+      throw new UsageError('cannot write the checkpoint files back')
+    }
+    for (const c of changes) if (c.status === 'A') fs.rmSync(path.join(repo, c.file), { force: true })
+  } finally {
+    fs.rmSync(index, { force: true })
+  }
+  return changes
 }
 
 export function planFiles(plan) {
@@ -322,7 +358,7 @@ const readJsonFile = (file, what) => {
 function parseArgs(argv) {
   const [command, ...rest] = argv
   const opts = { command, positional: [], repo: process.cwd() }
-  const valued = new Set(['--repo', '--run-dir', '--capability', '--outcome', '--checkpoint', '--since', '--plan'])
+  const valued = new Set(['--repo', '--run-dir', '--capability', '--outcome', '--checkpoint', '--since', '--plan', '--to'])
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]
     if (valued.has(a)) {
@@ -334,6 +370,15 @@ function parseArgs(argv) {
     else opts.positional.push(a)
   }
   return opts
+}
+
+// The named checkpoint, or the first one when no name is given.
+function checkpointOf(runDir, label, command) {
+  if (!runDir) throw new UsageError(`${command} needs --run-dir`)
+  const rec = readJsonFile(path.join(runDir, EXECUTION_FILE), 'execution record')
+  const found = label ? rec.checkpoints.find((c) => c.label === label) : rec.checkpoints[0]
+  if (!found || !found.tree) throw new UsageError(`no checkpoint ${label ? `"${label}" ` : ''}with a fingerprint in ${EXECUTION_FILE}`)
+  return found
 }
 
 function run(opts) {
@@ -363,18 +408,23 @@ function run(opts) {
       return { code: 0, out: { status: rec.status, checkpoints: rec.checkpoints.map((c) => c.label) } }
     }
     case 'protected': {
-      if (!opts.runDir) throw new UsageError('protected needs --run-dir')
-      const rec = readJsonFile(path.join(opts.runDir, EXECUTION_FILE), 'execution record')
-      const since = opts.since ? rec.checkpoints.find((c) => c.label === opts.since) : rec.checkpoints[0]
-      if (!since || !since.tree) throw new UsageError(`no checkpoint ${opts.since ? `"${opts.since}" ` : ''}with a fingerprint in ${EXECUTION_FILE}`)
-      const now = treeFingerprint(repo)
-      if (!now) throw new UsageError('cannot fingerprint the worktree')
+      const since = checkpointOf(opts.runDir, opts.since, 'protected')
       const allowed = opts.plan ? planFiles(readJsonFile(opts.plan, 'plan')) : []
-      const changed = protectedChanges(repo, since.tree, now, config.protected, allowed)
+      const changed = protectedChanges(repo, since.tree, fingerprintNow(repo), config.protected, allowed)
       return { code: changed.length ? 1 : 0, out: { since: since.label, protected: config.protected, changed } }
     }
+    case 'changed': {
+      if (!opts.since) throw new UsageError('changed needs --since <label>')
+      const since = checkpointOf(opts.runDir, opts.since, 'changed')
+      return { code: 0, out: { since: since.label, changes: changesBetween(repo, since.tree, fingerprintNow(repo)) } }
+    }
+    case 'restore': {
+      if (!opts.to) throw new UsageError('restore needs --to <label>')
+      const to = checkpointOf(opts.runDir, opts.to, 'restore')
+      return { code: 0, out: { restored: to.label, undone: restoreTree(repo, to.tree) } }
+    }
     default:
-      throw new UsageError('usage: harness.mjs config|validate|record|protected [options] (see the header of this file)')
+      throw new UsageError('usage: harness.mjs config|validate|record|protected|changed|restore [options] (see the header of this file)')
   }
 }
 

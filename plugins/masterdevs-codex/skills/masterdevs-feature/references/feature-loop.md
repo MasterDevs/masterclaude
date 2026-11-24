@@ -128,11 +128,31 @@ Never run two workspace-writing agents concurrently. Never let a reviewer or ver
 
 ## 7. Polish and final checks
 
+Read the repository's capability flags with `node "$PLUGIN_ROOT/scripts/harness.mjs" config`. When `capabilities.quality` is true and verification passed, run **Quality** below instead of Polish. Otherwise:
+
 If safe medium/low revisions remain, run one fresh `$masterdevs-engineer` Polish agent. Skip anything that requires a design decision. Re-run the regression gate only if the tree fingerprint changed.
 
 If verification fixes landed after review, run one final pass with the panel resolved above, scoped only to those fixes. Reviewer and engineer agents return Playbook candidates; serialize candidate-file updates in the parent after all concurrent agents finish. Never let concurrent subagents write candidate files. No loop step ever writes the gold lane — it is human-captured through `$masterdevs-gold` and read-only to every agent here.
 
-**Save the result** — the outcome, the changed files, the criteria results, environment issues, unresolved blocking findings and the hygiene lists — as `changes.json`.
+### Quality
+
+An independent check of the working code, fixed in small checked batches. `$PLUGIN_ROOT/references/quality.md` holds the rubric, the finding fields, and the rules for what may be fixed without a person.
+
+1. **Evaluate:** a fresh read-only `$masterdevs-reviewer` reads `quality.md` and the change, with the requirements and plan as intent — never the implementer's notes — plus the medium/low review items to confirm or drop. It returns findings and a 1–5 score per dimension.
+2. **Triage in the parent:** drop `informational`; keep one finding per `rootCause` (the most severe) and never one whose root cause was already worked; sort by severity. A finding with `autonomous: false` is escalated, never fixed.
+3. **Fix in batches** of up to 3 findings, at most 6 batches, stopping after 2 failed batches in a row. For each batch a fresh `$masterdevs-engineer` first records a checkpoint, then follows the Fix section of `quality.md` and returns the ids it fixed, the ids it showed to be wrong with evidence, and whether its tests passed:
+
+   ```bash
+   node "$PLUGIN_ROOT/scripts/harness.mjs" record --run-dir "<runDir>" --checkpoint quality-<n>
+   ```
+
+   A fresh read-only `$masterdevs-reviewer` checks what changed (`harness.mjs changed --run-dir "<runDir>" --since quality-<n>`): which ids are resolved, what new defects the edits made, and any edit nobody asked for, change in behavior, weakened test or protected file. Accept only when tests passed and none of those is medium or worse. Otherwise give the engineer one more attempt with the reasons; if that is not accepted either, put the files back with `harness.mjs restore --run-dir "<runDir>" --to quality-<n>`.
+4. **Evaluate once more** only when a batch was accepted, telling the evaluator which root causes were already worked. Stop when nothing new is found.
+5. Accepted fixes get the same final regression gate Polish edits get.
+
+The run is not `passed` while a finding of medium or worse is unfixed, a high or critical one is escalated, or a batch could not be put back. Save all of it as `quality` in `changes.json`, with `needsYou` listing those findings.
+
+**Save the result** — the outcome, the changed files, the criteria results, environment issues, unresolved blocking findings, the hygiene lists and any `quality` report — as `changes.json`.
 
 **Outcome.** `passed` means proven: the suite passed **and** the running feature was exercised. When the live check was required and did not run, the outcome is `not-proven` — never `passed`.
 

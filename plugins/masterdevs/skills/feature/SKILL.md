@@ -7,7 +7,7 @@ description: "Run the full masterdevs feature loop on a brief: interview you unt
 
 You are running the masterdevs feature loop. The user's brief follows the command. Work through these steps in order. Report **outcome first** (per the user's communication rules), demoting mechanism to supporting detail.
 
-The engine is a single RPI-style loop in one worktree — **Research → Plan → Implement → Refactor → (Verify ∥ Review) → Iterate**, closing with a **Polish** pass — where each phase runs in a fresh context seeded by the prior phase's terse artifact, so context stays small and cheap. Verify and Review run concurrently (both are read-only). The loop buys another round **only** for critical/high findings or a failed verification; medium/low findings are batched into the single closing Polish pass instead. It runs **autonomously**: it stops only when Research has a blocking question, when Iterate surfaces a plan-conflict, or when it finishes.
+The engine is a single RPI-style loop in one worktree — **Research → Plan → Implement → Refactor → (Verify ∥ Review) → Iterate**, closing with a **Polish** pass — where each phase runs in a fresh context seeded by the prior phase's terse artifact, so context stays small and cheap. Verify and Review run concurrently (both are read-only). The loop buys another round **only** for critical/high findings or a failed verification; medium/low findings are batched into the single closing Polish pass instead. A repository that turns on `quality` in `.masterdevs/harness.json` gets an independent quality check with checked fix batches in place of Polish. It runs **autonomously**: it stops only when Research has a blocking question, when Iterate surfaces a plan-conflict, or when it finishes.
 
 The user decides on one thing after the interview: the **plan**, shown in the session. Each agent's result is saved once, and every later step reads that one copy — no agent writes a second, readable version.
 
@@ -161,11 +161,14 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_
 
 The manifest is `{research, plan}`, where `plan` holds the summary and each step's title and files. **Pass the manifest, never the whole plan.** The build agents read the full plan from `RUN_DIR/plan.json` themselves; sending a whole plan back through `args` was slow and failed whenever the call had to be sent twice. If the manifest command exits with an error, a hand edit broke one of the files: show the user its one-line message and stop.
 
-**Mark where the build starts**, so the check after it can see exactly what the build changed:
+**Mark where the build starts**, so the check after it can see exactly what the build changed, and read which optional capabilities this repository turned on:
 
 ```
 node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs record --run-dir "<RUN_DIR>" --checkpoint build
+node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs config
 ```
+
+Pass the `capabilities` object that `config` prints. Exit code 2 means `.masterdevs/harness.json` is broken: show its one-line message and stop.
 
 ```
 Workflow({
@@ -174,7 +177,8 @@ Workflow({
           startFrom: "implement",
           approved: { research: <manifest.research>, plan: <manifest.plan> },
           userReviewers: [],            // the array in $PLAYBOOK_DIR/rosters/reviewers.user.json, or [] if absent or empty
-          pluginRoot: "<PLUGIN_ROOT>" } // lets the run use the repository's own lint, format, type and complexity tools
+          capabilities: {…},            // from `harness.mjs config`
+          pluginRoot: "<PLUGIN_ROOT>" } // lets the run use the repository's own tools, and keep checkpoints
 })
 ```
 
@@ -200,6 +204,7 @@ A build returns `{outcome, iterations, results, refactors, hygiene, changedFiles
 - **`agentFailures` non-empty** — these agents got no answer from their model, so their checks did not happen (a missing review is not a clean review). The run cannot report `passed` while any are listed.
 - **`verifyNeedsApproval` non-empty** — Verify declined to run risky/destructive steps. Surface them; the user runs or authorizes them out of band.
 - **`hygiene.remaining` non-empty** — what the repository's own tools still report on the changed files. `/masterdevs:hygiene` shows it in full.
+- **`quality`** (present only when the repository turned on `quality`) — an independent check of the finished code replaced Polish: each fix batch was checked by a reviewer who did not write it, and put back when it was not accepted. `quality.needsYou` lists what still needs a person: a finding the stage could not fix, or one it escalated because the fix would change an interface, a schema, business rules or another boundary. Give each one its `decision` and a recommendation. `quality.dimensions` holds a 1–5 score per dimension with evidence: report the lowest two, and never as a pass mark.
 
 ## Step 7 — Report
 
