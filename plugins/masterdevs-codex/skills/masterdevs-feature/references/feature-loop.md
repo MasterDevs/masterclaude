@@ -98,7 +98,11 @@ When the user asks for changes, give the architect `plan.json` and every change 
 
 ## 6. Implementation loop
 
-On approval, reread `requirements.json` and `plan.json`; never rely on an earlier in-memory copy. Record `status=running`.
+On approval, reread `requirements.json` and `plan.json`; never rely on an earlier in-memory copy. Record `status=running`, and mark where the build starts in the run's execution record (`execution.json`: starting revision, checkpoints, status), so the check after the build sees exactly what it changed:
+
+```bash
+node "$PLUGIN_ROOT/scripts/harness.mjs" record --run-dir "<runDir>" --capability feature --checkpoint build
+```
 
 **Prepare the live check first.** When `verifyMethod.needs` has an entry with status `prepare`, create it before any engineer starts. A need you cannot create becomes `missing`: tell the user at once, because the criteria that depend on it will end as not proven.
 
@@ -132,11 +136,18 @@ If verification fixes landed after review, run one final pass with the panel res
 
 **Outcome.** `passed` means proven: the suite passed **and** the running feature was exercised. When the live check was required and did not run, the outcome is `not-proven` — never `passed`.
 
+Close the execution record with that outcome, then check that the build left the repository's protected files alone — `.masterdevs/` and the paths its `.masterdevs/harness.json` lists, such as acceptance tests. Exit 1 lists each protected file the build changed that no approved plan step names; report each one as needing the user.
+
+```bash
+node "$PLUGIN_ROOT/scripts/harness.mjs" record --run-dir "<runDir>" --outcome "<outcome>"
+node "$PLUGIN_ROOT/scripts/harness.mjs" protected --run-dir "<runDir>" --since build --plan "<runDir>/plan.json"
+```
+
 ## 8. Reporting
 
 Read `$PLUGIN_ROOT/references/reporting.md`. Report against the confirmed success criteria, not an internal status.
 
-Needs-you items include conflicts, impossible criteria, environment failures, risky verification steps, unresolved critical/high findings, blocking escalations, and a live check that did not run. Each gets a recommendation and default. For the record, summarize polish, punted items, deferred items, and resolved escalations in one line each. State which tests and live checks actually ran, whether the last full-suite fingerprint still matches, and the artifact paths.
+Needs-you items include conflicts, impossible criteria, environment failures, risky verification steps, unresolved critical/high findings, blocking escalations, a live check that did not run, and any protected file the build changed. Each gets a recommendation and default. For the record, summarize polish, punted items, deferred items, and resolved escalations in one line each. State which tests and live checks actually ran, whether the last full-suite fingerprint still matches, and the artifact paths.
 
 Record `completed`, `needs-attention`, or `blocked` before returning; a `not-proven` run is `needs-attention`. Keep the report under the shared 25-line cap.
 

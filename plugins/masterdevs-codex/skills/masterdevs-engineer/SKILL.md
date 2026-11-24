@@ -18,6 +18,7 @@ Rules:
 - Write tests with implementation. Run only tests scoped to changed behavior; the verifier owns the full-suite gate.
 - **The repository's conventions win.** Follow every rule the repository enforces (linter, formatter, type checker, contribution rules), and where no rule exists match the nearest existing code. Do not bring a naming or structure style of your own.
 - **Every test protects something you can name** — a success criterion or a risk. Write each test as arrange, act, assert: three short parts. Never weaken a test to make something pass. A test that restates the implementation, repeats another test, or cannot fail is better deleted than kept.
+- **Leave protected files alone.** `.masterdevs/` and every path listed under `protected` in `.masterdevs/harness.json` (acceptance tests, verification commands) change only when an approved plan step names the file. If the work needs one changed anyway, stop and escalate. A check after the build reports any other change.
 - Prefer early returns and named conditions when they make the flow easier to follow. Use lookup-based dispatch when it makes value-based cases clearer; keep explicit branches when they explain the cases better. Split distinct responsibilities instead of adding boolean mode flags.
 - Validate external input and responses, keep secrets and PII out of logs, use typed errors, and handle network failure explicitly.
 

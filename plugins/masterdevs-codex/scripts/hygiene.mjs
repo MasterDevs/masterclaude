@@ -37,8 +37,9 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { UsageError, git, globMatch, resolveBase, scopeFiles } from './harness.mjs'
 
 const DEFAULTS = { complexity: 10, functionLines: 60, lineLength: 120 }
 const KINDS = ['lint', 'format', 'types', 'complexity', 'other']
@@ -51,23 +52,7 @@ const TAIL_LINES = 40
 const TAIL_CHARS = 4000
 const LONG_LINES_PER_FILE = 20
 
-// A usage or config mistake: one plain line on stderr and exit 2, never a stack trace.
-class UsageError extends Error {}
-
 // ── Small helpers ──────────────────────────────────────────────────────────
-
-// Failure-tolerant git. argv, not a shell string: refs and paths come from the repository.
-function git(repo, args) {
-  try {
-    const out = execFileSync('git', args, {
-      cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024,
-    })
-    return { ok: true, out }
-  } catch (e) {
-    return { ok: false, out: (e.stdout || '').toString() }
-  }
-}
-const zsplit = (s) => s.split('\0').filter(Boolean)
 
 // Single quotes survive every character but a single quote itself. A name that starts with "-"
 // would be read as an option by most tools, so it is pinned to the current directory instead.
@@ -108,76 +93,6 @@ function prng(seed) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
-}
-
-// ── Globs ──────────────────────────────────────────────────────────────────
-
-function globToRegExp(glob) {
-  let re = ''
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i]
-    if (c === '*') {
-      if (glob[i + 1] === '*') {
-        // `**/` is zero or more whole directories, so `src/**/*.ts` also matches `src/a.ts`.
-        if (glob[i + 2] === '/') { re += '(?:.*/)?'; i += 2 } else { re += '.*'; i += 1 }
-      } else re += '[^/]*'
-    } else if (c === '?') re += '[^/]'
-    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&')
-  }
-  return new RegExp(`^${re}$`)
-}
-
-// A pattern without "/" matches the basename, the way .gitignore and most linters read `*.js`.
-export function globMatch(pattern, filePath) {
-  const p = pattern.replace(/^\.?\//, '')
-  const target = p.includes('/') ? filePath : path.posix.basename(filePath)
-  return globToRegExp(p).test(target)
-}
-
-// ── Scope ──────────────────────────────────────────────────────────────────
-
-const DEFAULT_BRANCH_CANDIDATES = ['origin/HEAD', 'origin/main', 'origin/master', 'main', 'master']
-
-function resolveBase(repo, explicit) {
-  const isCommit = (ref) => !ref.startsWith('-') && git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).ok
-  const hasHead = isCommit('HEAD')
-  if (explicit) {
-    if (!isCommit(explicit)) throw new UsageError(`--base ${explicit} is not a commit in this repository`)
-    if (!hasHead) throw new UsageError('--base needs at least one commit on the current branch')
-    if (!git(repo, ['merge-base', explicit, 'HEAD']).ok) {
-      throw new UsageError(`--base ${explicit} shares no history with HEAD`)
-    }
-    return { base: explicit, note: '' }
-  }
-  if (!hasHead) return { base: null, note: 'no commits yet, so only staged and untracked files are in scope' }
-  for (const ref of DEFAULT_BRANCH_CANDIDATES) {
-    if (isCommit(ref) && git(repo, ['merge-base', ref, 'HEAD']).ok) return { base: ref, note: '' }
-  }
-  return {
-    base: 'HEAD',
-    note: `no default branch found (tried ${DEFAULT_BRANCH_CANDIDATES.join(', ')}), so only uncommitted work is in scope`,
-  }
-}
-
-// lstat, not stat: a symlink can point outside the repository, and nothing here should read or
-// hand a tool a file the repository does not own. Deleted paths drop out here too.
-const isRegularFile = (repo, rel) => {
-  try { return fs.lstatSync(path.join(repo, rel)).isFile() } catch { return false }
-}
-
-function scopeFiles(repo, scope, base) {
-  const names = []
-  if (scope === 'all') {
-    names.push(...zsplit(git(repo, ['ls-files', '-z']).out))
-  } else {
-    // Whole files, not changed lines: a formatter or type checker reasons about the file, and a
-    // function edited on one line is still a function a reviewer has to read in full.
-    if (base && base !== 'HEAD') names.push(...zsplit(git(repo, ['diff', '--name-only', '-z', `${base}...HEAD`]).out))
-    names.push(...zsplit(git(repo, ['diff', '--name-only', '-z', '--cached']).out))
-    names.push(...zsplit(git(repo, ['diff', '--name-only', '-z']).out))
-    names.push(...zsplit(git(repo, ['ls-files', '-z', '--others', '--exclude-standard']).out))
-  }
-  return [...new Set(names)].filter((f) => isRegularFile(repo, f)).sort()
 }
 
 // ── Config ─────────────────────────────────────────────────────────────────

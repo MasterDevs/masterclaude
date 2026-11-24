@@ -543,6 +543,30 @@ const INSTALL_DOC_MUTATIONS = [
 
 // The Playbook script decides what every later agent loads. A bug recorded after a run may stage a
 // lesson, and only stage it: these prove the suite notices when that line moves.
+const HARNESS_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/harness.mjs')
+const HARNESS_MUTATIONS = [
+  ['no checks at all reads as passed',
+    "if (!list.length) return { outcome: 'unavailable'", "if (false) return { outcome: 'unavailable'"],
+  ['a passed check with no evidence reads as passed',
+    "else if (!Array.isArray(v.evidence) || !v.evidence.length) reasons.push", "else if (false) reasons.push"],
+  ['a not-proven run is recorded as completed',
+    "'not-proven': 'needs-attention',", "'not-proven': 'completed',"],
+  ['a completed or cancelled run starts again',
+    "if (prev && FINAL.has(prev.status) && status !== prev.status)", "if (false)"],
+  ['.masterdevs is no longer always protected',
+    "const ALWAYS_PROTECTED = ['.masterdevs/**']", "const ALWAYS_PROTECTED = []"],
+  ['a file the approved plan names is still reported',
+    "!allow.has(f) && globs.some", "globs.some"],
+  ['an untracked file escapes the protected check',
+    "git(repo, ['add', '-A'], env)", "git(repo, ['add', '-u'], env)"],
+  ['the fingerprint writes to the real index',
+    "const env = { GIT_INDEX_FILE: index }", "const env = undefined"],
+  ['an unknown capability is accepted',
+    "if (!CAPABILITIES.includes(k)) bad(", "if (false) bad("],
+  ['evidence inside a record is not checked',
+    "if (rule.of) v.forEach", "if (false) v.forEach"],
+]
+
 const PLAYBOOK_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/playbook.mjs')
 const PLAYBOOK_MUTATIONS = [
   ['a lesson a bug escaped past waits for a second sighting again',
@@ -568,6 +592,7 @@ const PLAYBOOK_MUTATIONS = [
 const TARGETS = [
   { name: 'feature-loop', src: LOOP_SRC, suite: 'scripts/loop-scenarios.mjs', mutations: MUTATIONS },
   { name: 'playbook', src: PLAYBOOK_SRC, suite: 'scripts/playbook-scenarios.mjs', mutations: PLAYBOOK_MUTATIONS },
+  { name: 'harness', src: HARNESS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: HARNESS_MUTATIONS },
   { name: 'codex-state', src: STATE_SRC, suite: 'scripts/codex-state-scenarios.mjs', mutations: STATE_MUTATIONS },
   { name: 'codex-reviewer-roster', src: REVIEWER_ROSTER, suite: 'scripts/codex-state-scenarios.mjs', mutations: REVIEWER_ROSTER_MUTATIONS },
   { name: 'codex-architect-roster', src: ARCHITECT_ROSTER, suite: 'scripts/codex-state-scenarios.mjs', mutations: ARCHITECT_ROSTER_MUTATIONS },

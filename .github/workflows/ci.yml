@@ -51,6 +51,10 @@ jobs:
       - name: Hygiene scenarios
         run: node scripts/hygiene-scenarios.mjs
 
+      # The shared base later capabilities build on: missing evidence must never read as passed.
+      - name: Harness scenarios
+        run: node scripts/harness-scenarios.mjs
+
       # The Playbook's promotion gate decides what every future agent loads.
       - name: Playbook scenarios
         run: node scripts/playbook-scenarios.mjs

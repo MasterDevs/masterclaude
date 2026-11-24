@@ -46,7 +46,7 @@ codex plugin add masterdevs@masterclaude-codex
 
 ## Tests
 
-Eight suites are local and model-free. **Run all of them before opening a PR.**
+Nine suites are local and model-free. **Run all of them before opening a PR.**
 
 ```bash
 node scripts/loop-scenarios.mjs      # control flow; -v prints agent sequences
@@ -57,6 +57,7 @@ node scripts/run-status-scenarios.mjs    # the status pane's model of a run
 node scripts/run-artifacts-scenarios.mjs # each agent's result saved once, from the run record
 node scripts/hygiene-scenarios.mjs       # the repository-tools runner and its test guard
 node scripts/playbook-scenarios.mjs      # promotion, and bugs recorded after a run
+node scripts/harness-scenarios.mjs       # capability flags, record shapes, execution record, protected files
 ```
 
 `loop-scenarios.mjs` runs the **real** `feature-loop.js` against a stubbed agent layer, so every branch

@@ -17,7 +17,7 @@ The user decides on one thing after the interview: the **plan**, shown in the se
 - `DATA_DIR` = `${CLAUDE_PLUGIN_DATA}` if it resolves to a real absolute path; **otherwise fall back** to `~/.claude/plugins/data/masterdevs-masterclaude/` (the `<plugin>-<marketplace>` id; create it). All mutable state lives here — never write learned data under `PLUGIN_ROOT`.
 - `PLAYBOOK_DIR` = `$DATA_DIR/playbook`
 - `ROSTER_PATH` = `$PLAYBOOK_DIR/rosters/reviewers.json`
-- `RUN_DIR` = a **unique-per-run** scratch dir for this run's documents (`requirements.json`, `plan.json`, `gate.json`, `changes.json`), outside the user's repo so nothing needs gitignoring. Build it as `$DATA_DIR/runs/<repo-slug>/<run-id>/`, where `<repo-slug>` is the basename of the git toplevel (`git rev-parse --show-toplevel`, falling back to `$(pwd)`) and `<run-id>` is a fresh identifier you generate **now** — a timestamp plus a short random suffix (e.g. `20260724-143512-a3f9`), optionally prefixed with a short kebab slug of the brief. Create it.
+- `RUN_DIR` = a **unique-per-run** scratch dir for this run's documents (`requirements.json`, `plan.json`, `gate.json`, `changes.json`, `execution.json`), outside the user's repo so nothing needs gitignoring. Build it as `$DATA_DIR/runs/<repo-slug>/<run-id>/`, where `<repo-slug>` is the basename of the git toplevel (`git rev-parse --show-toplevel`, falling back to `$(pwd)`) and `<run-id>` is a fresh identifier you generate **now** — a timestamp plus a short random suffix (e.g. `20260724-143512-a3f9`), optionally prefixed with a short kebab slug of the brief. Create it.
 
 > The Playbook under `$DATA_DIR` is shared across all runs on this machine (that's intentional — it's the cross-run learning), and candidate/lesson **writes there are not locked**, so avoid two runs racing to promote/stage at the exact same moment.
 
@@ -100,6 +100,12 @@ It copies each agent's result out of the run's own record into `RUN_DIR` — `re
 
 These JSON files are the only copies. A person may edit one between calls; the next call reads the file, so the edit wins.
 
+Then update the run's execution record — its starting revision, checkpoints and status, kept beside those files as `execution.json`:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs record --run-dir "<RUN_DIR>" --outcome <the call's outcome>
+```
+
 ### What the first call returns
 
 - `{outcome: "needs-clarification", openQuestions, assumptions, criteriaIssues?}` — something must be settled before anything is built. Each open question arrives with a `recommended` answer and a `why`: present it that way, so the user can accept in one word. Only questions where the two answers lead to **different plans** stop the run; the rest are answered with the recommended default and shown later as `assumptions`. When `criteriaIssues` is present, **the success criteria themselves cannot be satisfied**: two of them contradict, or one names a target correct code can never produce — classically a number that is the *current, buggy* output. Get the user's answer and re-run with it folded into the brief. Do not talk them past this; a criterion that can't be met poisons the whole run.
@@ -141,7 +147,7 @@ Then the answer:
   ```
 
   Get `manifest` from `node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_DIR>"`. The revised plan is fact-checked again and stops at this gate again: save its results and start this step again. A user who prefers to edit `plan.json` by hand may: the build reads that file, so the edit wins.
-- **Reject** → stop. Ask what to change in the brief.
+- **Reject** → run `harness.mjs record --run-dir "<RUN_DIR>" --outcome cancelled`, then stop. Ask what to change in the brief.
 
 Before you hand off, ask yourself the question the rest of the run depends on: **is there anything left that a human could answer now?** After this gate the agents are on their own until they finish. If a step's guidance makes you uneasy, or a success criterion is ambiguous, or you're unsure whether something is in scope — raise it here. This is the last free moment.
 
@@ -154,6 +160,12 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_
 ```
 
 The manifest is `{research, plan}`, where `plan` holds the summary and each step's title and files. **Pass the manifest, never the whole plan.** The build agents read the full plan from `RUN_DIR/plan.json` themselves; sending a whole plan back through `args` was slow and failed whenever the call had to be sent twice. If the manifest command exits with an error, a hand edit broke one of the files: show the user its one-line message and stop.
+
+**Mark where the build starts**, so the check after it can see exactly what the build changed:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs record --run-dir "<RUN_DIR>" --checkpoint build
+```
 
 ```
 Workflow({
@@ -168,7 +180,13 @@ Workflow({
 
 Always pass `approved` and `userReviewers`: omitting them makes the workflow spawn an agent to re-read what you already hold.
 
-When the call completes, **save the results** (Step 4), then report (Step 7).
+When the call completes, **save the results** (Step 4). Then check that the build left the repository's protected files alone — `.masterdevs/` and the paths its `.masterdevs/harness.json` lists, such as acceptance tests:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs protected --run-dir "<RUN_DIR>" --since build --plan "<RUN_DIR>/plan.json"
+```
+
+Exit 1 lists each protected file the build changed that no approved plan step names. Then report (Step 7).
 
 ### Fields that need you
 
@@ -190,7 +208,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/reporting.md` and follow it. That file ow
 Feature-run specifics on top of it:
 
 - **Bottom line** is framed against the success criteria from the confirmed intent — not against the `outcome` word. `not-proven` is never rounded up to "done".
-- **Needs you** draws from `conflicts`, `escalations`, `environmentIssues`, `verifyNeedsApproval`, `unresolvedBlocking`, `agentFailures`, and an unproven live check. Each gets a recommendation and a stated default.
+- **Needs you** draws from `conflicts`, `escalations`, `environmentIssues`, `verifyNeedsApproval`, `unresolvedBlocking`, `agentFailures`, an unproven live check, and any protected file the build changed. Each gets a recommendation and a stated default.
 - **For the record** covers `polishApplied` (say plainly: regression-checked, **not** re-reviewed — that trade is deliberate), `punted` (the backlog this run generated), `deferred`, and any escalations the agents resolved themselves. One line each.
 - **`suiteGreen` is the worktree fingerprint the full test suite last passed on.** It speaks only for the suite — `verifyPassed` covers the live criteria. Do not re-run the suite in this session (before a push, in a pre-push check, when asked "are the tests green?") without first recomputing the fingerprint and comparing: `IDX="$(mktemp -u)"; GIT_INDEX_FILE="$IDX" git add -A >/dev/null && GIT_INDEX_FILE="$IDX" git write-tree; rm -f "$IDX"` (leaves the worktree and real index untouched — stages into a throwaway index). Match → the suite result stands; say so instead of re-running. No match (new edits, a merge, a rebase) → a re-run is justified. A full suite is minutes of wall clock; re-running it on an unchanged tree was one of the largest measured time costs of this loop.
 - **Stats line:** wall clock, agents, `outputTokens`, `RUN_DIR`, and the **interruption count** for this feature — interview and plan gate included. That last number is the metric this design optimizes, so it belongs in every report.

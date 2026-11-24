@@ -1,0 +1,392 @@
+#!/usr/bin/env node
+// The shared base for the feature loop's optional capabilities: one repository config, versioned
+// record shapes, an execution record kept in the run directory, and a check that agents left the
+// repository's protected files alone.
+//
+//   node harness.mjs config    [--repo <dir>]                      # the resolved config, as JSON
+//   node harness.mjs validate  <kind> <file>                       # check a record against its shape
+//   node harness.mjs record    --run-dir <dir> [--capability <name>] [--outcome <word>] [--checkpoint <label>] [--repo <dir>]
+//   node harness.mjs protected --run-dir <dir> [--since <label>] [--plan <plan.json>] [--repo <dir>]
+//
+// Every capability is OFF until `.masterdevs/harness.json` turns it on, so a repository without that
+// file runs the feature loop exactly as before. Unknown keys are refused: a typo would otherwise turn a
+// capability off without a word.
+//
+//   { "version": 1,
+//     "capabilities": { "quality": false, ... },
+//     "protected": ["tests/acceptance/**", ".github/workflows/**"] }
+//
+// `.masterdevs/**` is always protected: an agent must not rewrite the rules it is checked against.
+//
+// Records are versioned (`schema: "<kind>/1"`). Later capabilities add kinds or optional fields;
+// they never change what an existing field means. A record that is missing evidence is never
+// reported as passed (see `overallOutcome`).
+//
+// Exit codes: 0 fine, 1 something needs attention (an invalid record, a protected file changed),
+// 2 usage or config error. Output is JSON on stdout; problems are one plain line on stderr.
+
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+// A usage or config mistake: one plain line on stderr and exit 2, never a stack trace.
+export class UsageError extends Error {}
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+// ── Git ─────────────────────────────────────────────────────────────────────
+
+// Failure-tolerant git. argv, not a shell string: refs and paths come from the repository.
+export function git(repo, args, env) {
+  try {
+    const out = execFileSync('git', args, {
+      cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024,
+      env: env ? { ...process.env, ...env } : process.env,
+    })
+    return { ok: true, out }
+  } catch (e) {
+    return { ok: false, out: (e.stdout || '').toString() }
+  }
+}
+export const zsplit = (s) => s.split('\0').filter(Boolean)
+
+// The worktree as one hash: tracked and untracked (not ignored) files, staged or not. It goes
+// through a throwaway index, so the real index and the files are left exactly as they were.
+export function treeFingerprint(repo) {
+  const index = path.join(os.tmpdir(), `masterdevs-index-${process.pid}-${Date.now()}`)
+  try {
+    const env = { GIT_INDEX_FILE: index }
+    if (!git(repo, ['add', '-A'], env).ok) return null
+    const r = git(repo, ['write-tree'], env)
+    return r.ok ? r.out.trim() : null
+  } finally {
+    fs.rmSync(index, { force: true })
+  }
+}
+
+// ── Globs ───────────────────────────────────────────────────────────────────
+
+function globToRegExp(glob) {
+  let re = ''
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]
+    if (c === '*') {
+      if (glob[i + 1] === '*') {
+        // `**/` is zero or more whole directories, so `src/**/*.ts` also matches `src/a.ts`.
+        if (glob[i + 2] === '/') { re += '(?:.*/)?'; i += 2 } else { re += '.*'; i += 1 }
+      } else re += '[^/]*'
+    } else if (c === '?') re += '[^/]'
+    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(`^${re}$`)
+}
+
+// A pattern without "/" matches the basename, the way .gitignore and most linters read `*.js`.
+export function globMatch(pattern, filePath) {
+  const p = pattern.replace(/^\.?\//, '')
+  const target = p.includes('/') ? filePath : path.posix.basename(filePath)
+  return globToRegExp(p).test(target)
+}
+
+// ── Scope ───────────────────────────────────────────────────────────────────
+
+const DEFAULT_BRANCH_CANDIDATES = ['origin/HEAD', 'origin/main', 'origin/master', 'main', 'master']
+
+export function resolveBase(repo, explicit) {
+  const isCommit = (ref) => !ref.startsWith('-') && git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).ok
+  const hasHead = isCommit('HEAD')
+  if (explicit) {
+    if (!isCommit(explicit)) throw new UsageError(`--base ${explicit} is not a commit in this repository`)
+    if (!hasHead) throw new UsageError('--base needs at least one commit on the current branch')
+    if (!git(repo, ['merge-base', explicit, 'HEAD']).ok) {
+      throw new UsageError(`--base ${explicit} shares no history with HEAD`)
+    }
+    return { base: explicit, note: '' }
+  }
+  if (!hasHead) return { base: null, note: 'no commits yet, so only staged and untracked files are in scope' }
+  for (const ref of DEFAULT_BRANCH_CANDIDATES) {
+    if (isCommit(ref) && git(repo, ['merge-base', ref, 'HEAD']).ok) return { base: ref, note: '' }
+  }
+  return {
+    base: 'HEAD',
+    note: `no default branch found (tried ${DEFAULT_BRANCH_CANDIDATES.join(', ')}), so only uncommitted work is in scope`,
+  }
+}
+
+// lstat, not stat: a symlink can point outside the repository, and nothing here should read or
+// hand a tool a file the repository does not own. Deleted paths drop out here too.
+const isRegularFile = (repo, rel) => {
+  try { return fs.lstatSync(path.join(repo, rel)).isFile() } catch { return false }
+}
+
+export function scopeFiles(repo, scope, base) {
+  const names = []
+  if (scope === 'all') {
+    names.push(...zsplit(git(repo, ['ls-files', '-z']).out))
+  } else {
+    // Whole files, not changed lines: a formatter or type checker reasons about the file, and a
+    // function edited on one line is still a function a reviewer has to read in full.
+    if (base && base !== 'HEAD') names.push(...zsplit(git(repo, ['diff', '--name-only', '-z', `${base}...HEAD`]).out))
+    names.push(...zsplit(git(repo, ['diff', '--name-only', '-z', '--cached']).out))
+    names.push(...zsplit(git(repo, ['diff', '--name-only', '-z']).out))
+    names.push(...zsplit(git(repo, ['ls-files', '-z', '--others', '--exclude-standard']).out))
+  }
+  return [...new Set(names)].filter((f) => isRegularFile(repo, f)).sort()
+}
+
+// ── Config ──────────────────────────────────────────────────────────────────
+
+export const CONFIG_REL = path.join('.masterdevs', 'harness.json')
+// One flag per optional capability, named for what it adds. All off by default.
+export const CAPABILITIES = ['quality', 'patterns', 'fitness', 'decisions', 'structure', 'conformance', 'maintenance']
+const ALWAYS_PROTECTED = ['.masterdevs/**']
+const CONFIG_KEYS = new Set(['version', 'capabilities', 'protected'])
+
+export function validateConfig(raw) {
+  const bad = (msg) => { throw new UsageError(`${CONFIG_REL}: ${msg}`) }
+  if (!isObj(raw)) bad('must be a JSON object')
+  for (const k of Object.keys(raw)) if (!CONFIG_KEYS.has(k)) bad(`unknown key "${k}" (expected ${[...CONFIG_KEYS].join(', ')})`)
+  if (raw.version !== undefined && raw.version !== 1) bad(`"version" must be 1, not ${JSON.stringify(raw.version)}`)
+  const caps = raw.capabilities === undefined ? {} : raw.capabilities
+  if (!isObj(caps)) bad('"capabilities" must be an object')
+  for (const [k, v] of Object.entries(caps)) {
+    if (!CAPABILITIES.includes(k)) bad(`capabilities has unknown key "${k}" (expected ${CAPABILITIES.join(', ')})`)
+    if (typeof v !== 'boolean') bad(`capabilities.${k} must be true or false`)
+  }
+  const prot = raw.protected === undefined ? [] : raw.protected
+  if (!Array.isArray(prot) || prot.some((g) => typeof g !== 'string' || !g.trim())) {
+    bad('"protected" must be an array of globs')
+  }
+  return {
+    version: 1,
+    capabilities: Object.fromEntries(CAPABILITIES.map((c) => [c, caps[c] === true])),
+    protected: [...new Set([...ALWAYS_PROTECTED, ...prot])],
+  }
+}
+
+// Absent file = every capability off. That is the default, not an error.
+export function loadConfig(repo) {
+  const file = path.join(repo, CONFIG_REL)
+  if (!fs.existsSync(file)) return validateConfig({})
+  let raw
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')) } catch (e) {
+    throw new UsageError(`${CONFIG_REL} is not valid JSON: ${e.message}`)
+  }
+  return validateConfig(raw)
+}
+
+// ── Records ─────────────────────────────────────────────────────────────────
+
+// Each record kind lists its fields: a type, whether it is required, and the allowed values where
+// the set is closed. Kinds are added here as later capabilities need them.
+const OUTCOMES = ['passed', 'failed', 'skipped', 'unavailable', 'uncertain', 'error']
+const STATUSES = ['running', 'awaiting-approval', 'completed', 'needs-attention', 'blocked', 'cancelled', 'failed']
+export const CONTRACTS = {
+  evidence: {
+    source: { type: 'string', required: true, oneOf: ['code', 'test', 'command', 'schema', 'doc', 'runtime', 'review'] },
+    revision: { type: 'string', required: true },
+    path: { type: 'string' }, symbol: { type: 'string' }, range: { type: 'string' }, testId: { type: 'string' },
+    observation: { type: 'string', required: true },
+    provenance: { type: 'string', required: true },
+    confidence: { type: 'string', required: true, oneOf: ['high', 'medium', 'low'] },
+  },
+  verification: {
+    check: { type: 'string', required: true },
+    checkVersion: { type: 'string' },
+    revision: { type: 'string', required: true },
+    outcome: { type: 'string', required: true, oneOf: OUTCOMES },
+    command: { type: 'string' },
+    evidence: { type: 'array', of: 'evidence' },
+    baseline: { type: 'string', oneOf: ['new', 'preexisting', 'resolved', 'unchanged'] },
+    mandatory: { type: 'boolean' },
+  },
+  execution: {
+    id: { type: 'string', required: true },
+    capability: { type: 'string', required: true },
+    base: { type: 'string', required: true },
+    head: { type: 'string' },
+    configVersion: { type: 'number', required: true },
+    status: { type: 'string', required: true, oneOf: STATUSES },
+    outcome: { type: 'string' },
+    budgets: { type: 'object' },
+    checkpoints: { type: 'array', required: true },
+    evidence: { type: 'array', of: 'evidence' },
+    startedAt: { type: 'string', required: true },
+    updatedAt: { type: 'string', required: true },
+    cost: { type: 'object' },
+  },
+}
+
+const typeOf = (v) => (Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v)
+
+// Returns a list of problems; empty means valid. Extra fields are allowed so a newer writer's record
+// still reads in an older checker.
+export function validate(kind, value, at = kind) {
+  const shape = CONTRACTS[kind]
+  if (!shape) throw new UsageError(`unknown record kind "${kind}" (expected ${Object.keys(CONTRACTS).join(', ')})`)
+  if (!isObj(value)) return [`${at} must be an object`]
+  const problems = []
+  if (value.schema !== `${kind}/1`) problems.push(`${at}.schema must be "${kind}/1"`)
+  for (const [field, rule] of Object.entries(shape)) {
+    const v = value[field]
+    if (v === undefined) { if (rule.required) problems.push(`${at}.${field} is missing`); continue }
+    if (typeOf(v) !== rule.type) { problems.push(`${at}.${field} must be ${rule.type}`); continue }
+    if (rule.oneOf && !rule.oneOf.includes(v)) problems.push(`${at}.${field} must be one of ${rule.oneOf.join(', ')}`)
+    if (rule.of) v.forEach((item, i) => problems.push(...validate(rule.of, item, `${at}.${field}[${i}]`)))
+  }
+  return problems
+}
+
+// The one rule every capability reports through: "passed" needs at least one check, every mandatory
+// check passed, and each passed check carries evidence. Anything missing is said, never assumed.
+export function overallOutcome(verifications) {
+  const list = Array.isArray(verifications) ? verifications : []
+  if (!list.length) return { outcome: 'unavailable', reasons: ['no checks ran'] }
+  const reasons = []
+  for (const v of list) {
+    if (v.mandatory === false) continue
+    if (v.outcome !== 'passed') reasons.push(`${v.check}: ${v.outcome}`)
+    else if (!Array.isArray(v.evidence) || !v.evidence.length) reasons.push(`${v.check}: passed with no evidence`)
+  }
+  if (!reasons.length) return { outcome: 'passed', reasons }
+  const worst = ['error', 'failed', 'uncertain', 'unavailable', 'skipped']
+    .find((o) => list.some((v) => v.mandatory !== false && v.outcome === o))
+  return { outcome: worst || 'uncertain', reasons }
+}
+
+// ── Execution record ────────────────────────────────────────────────────────
+
+export const EXECUTION_FILE = 'execution.json'
+
+// What the feature loop's `outcome` means for the run as a whole. Anything not proven stays out of
+// `completed`: `not-proven` is a run a person still has to look at.
+const STATUS_OF_OUTCOME = {
+  'awaiting-plan-approval': 'awaiting-approval',
+  'needs-clarification': 'needs-attention',
+  passed: 'completed',
+  'not-proven': 'needs-attention',
+  'needs-attention': 'needs-attention',
+  blocked: 'blocked',
+  error: 'failed',
+  cancelled: 'cancelled',
+}
+export const statusOfOutcome = (outcome) => STATUS_OF_OUTCOME[outcome] || 'needs-attention'
+// A finished or cancelled run stays that way. Every other state may go back to running: a run
+// resumes after approval, after a person settles a blocker, or after a failed model call.
+const FINAL = new Set(['completed', 'cancelled'])
+
+export function updateExecution(prev, { capability, outcome, checkpoint, head, tree, configVersion, now, id }) {
+  const rec = prev ? { ...prev, checkpoints: [...prev.checkpoints] } : {
+    schema: 'execution/1', id, capability: capability || 'feature', base: head, configVersion,
+    status: 'running', checkpoints: [], startedAt: now,
+  }
+  const status = outcome ? statusOfOutcome(outcome) : 'running'
+  if (prev && FINAL.has(prev.status) && status !== prev.status) {
+    throw new UsageError(`execution ${prev.id} is ${prev.status}; start a new run directory instead`)
+  }
+  rec.status = status
+  if (outcome) rec.outcome = outcome
+  if (checkpoint) rec.checkpoints.push({ label: checkpoint, revision: head, tree, at: now })
+  rec.head = head
+  rec.updatedAt = now
+  return rec
+}
+
+// ── Protected files ─────────────────────────────────────────────────────────
+
+// Files changed between two worktree fingerprints that match a protected glob. A file a plan step
+// names is not reported: approving the plan was the authority to change it.
+export function protectedChanges(repo, fromTree, toTree, globs, allowed = []) {
+  const r = git(repo, ['diff-tree', '-r', '--name-only', '-z', fromTree, toTree])
+  if (!r.ok) throw new UsageError(`cannot compare ${fromTree} with ${toTree}`)
+  const allow = new Set(allowed)
+  return zsplit(r.out).filter((f) => !allow.has(f) && globs.some((g) => globMatch(g, f))).sort()
+}
+
+export function planFiles(plan) {
+  return (isObj(plan) && Array.isArray(plan.steps) ? plan.steps : [])
+    .flatMap((s) => (Array.isArray(s.files) ? s.files : []))
+    .map((f) => String(f).replace(/^\.?\//, '').split(/[\s:]/)[0])
+}
+
+// ── Main ────────────────────────────────────────────────────────────────────
+
+const readJsonFile = (file, what) => {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch (e) {
+    throw new UsageError(`cannot read ${what} ${file}: ${e.code === 'ENOENT' ? 'not found' : e.message}`)
+  }
+}
+
+function parseArgs(argv) {
+  const [command, ...rest] = argv
+  const opts = { command, positional: [], repo: process.cwd() }
+  const valued = new Set(['--repo', '--run-dir', '--capability', '--outcome', '--checkpoint', '--since', '--plan'])
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]
+    if (valued.has(a)) {
+      const v = rest[i + 1]
+      if (v === undefined || v.startsWith('--')) throw new UsageError(`${a} needs a value`)
+      opts[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = v
+      i++
+    } else if (a.startsWith('--')) throw new UsageError(`unknown argument ${a}`)
+    else opts.positional.push(a)
+  }
+  return opts
+}
+
+function run(opts) {
+  const repo = path.resolve(opts.repo)
+  const config = loadConfig(repo)
+  switch (opts.command) {
+    case 'config':
+      return { code: 0, out: config }
+    case 'validate': {
+      const [kind, file] = opts.positional
+      if (!kind || !file) throw new UsageError('usage: harness.mjs validate <kind> <file>')
+      const problems = validate(kind, readJsonFile(file, 'record'))
+      return { code: problems.length ? 1 : 0, out: { valid: !problems.length, problems } }
+    }
+    case 'record': {
+      if (!opts.runDir) throw new UsageError('record needs --run-dir')
+      const file = path.join(opts.runDir, EXECUTION_FILE)
+      const prev = fs.existsSync(file) ? readJsonFile(file, 'execution record') : null
+      const head = git(repo, ['rev-parse', 'HEAD']).out.trim() || 'none'
+      const rec = updateExecution(prev, {
+        capability: opts.capability, outcome: opts.outcome, checkpoint: opts.checkpoint, head,
+        tree: opts.checkpoint ? treeFingerprint(repo) : undefined, configVersion: config.version,
+        now: new Date().toISOString(), id: path.basename(path.resolve(opts.runDir)),
+      })
+      fs.mkdirSync(opts.runDir, { recursive: true })
+      fs.writeFileSync(file, JSON.stringify(rec, null, 2) + '\n')
+      return { code: 0, out: { status: rec.status, checkpoints: rec.checkpoints.map((c) => c.label) } }
+    }
+    case 'protected': {
+      if (!opts.runDir) throw new UsageError('protected needs --run-dir')
+      const rec = readJsonFile(path.join(opts.runDir, EXECUTION_FILE), 'execution record')
+      const since = opts.since ? rec.checkpoints.find((c) => c.label === opts.since) : rec.checkpoints[0]
+      if (!since || !since.tree) throw new UsageError(`no checkpoint ${opts.since ? `"${opts.since}" ` : ''}with a fingerprint in ${EXECUTION_FILE}`)
+      const now = treeFingerprint(repo)
+      if (!now) throw new UsageError('cannot fingerprint the worktree')
+      const allowed = opts.plan ? planFiles(readJsonFile(opts.plan, 'plan')) : []
+      const changed = protectedChanges(repo, since.tree, now, config.protected, allowed)
+      return { code: changed.length ? 1 : 0, out: { since: since.label, protected: config.protected, changed } }
+    }
+    default:
+      throw new UsageError('usage: harness.mjs config|validate|record|protected [options] (see the header of this file)')
+  }
+}
+
+const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
+if (invokedDirectly) {
+  try {
+    const { code, out } = run(parseArgs(process.argv.slice(2)))
+    process.stdout.write(JSON.stringify(out) + '\n')
+    process.exit(code)
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e
+    process.stderr.write(`harness: ${e.message}\n`)
+    process.exit(2)
+  }
+}

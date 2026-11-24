@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = path.join(ROOT, 'plugins/masterdevs/scripts/hygiene.mjs')
-const { globMatch, measureSource, pickSample, resolveThresholds, discover } = await import(SCRIPT)
+const { measureSource, pickSample, resolveThresholds, discover } = await import(SCRIPT)
+const { globMatch } = await import(path.join(ROOT, 'plugins/masterdevs/scripts/harness.mjs'))
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'masterdevs-hygiene-'))
 const env = {
   ...process.env,
