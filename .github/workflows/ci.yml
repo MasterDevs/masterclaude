@@ -58,6 +58,10 @@ jobs:
       - name: Structural review scenarios
         run: node scripts/structure-scenarios.mjs
 
+      # Not enough evidence must never read as conformance.
+      - name: Design conformance scenarios
+        run: node scripts/conformance-scenarios.mjs
+
       # The Playbook's promotion gate decides what every future agent loads.
       - name: Playbook scenarios
         run: node scripts/playbook-scenarios.mjs

@@ -1476,7 +1476,7 @@ scenarios.push(
   {
     name: 'standalone quality check, evaluate only — findings are reported, nothing is edited',
     args: { brief: 'tidy the orders module', playbookDir: '/pb', runDir: '/run', startFrom: 'quality', base: 'main',
-      pluginRoot: '/plugin', userReviewers: [], evaluateOnly: true },
+      pluginRoot: '/plugin', userReviewers: [], evaluateOnly: true, capabilities: { conformance: true } },
     responder: quality({ evaluate: () => qeval([qf('Q1', 'medium')]) }),
     expect: ({ result, calls, prompts }) => [
       [calls.join() === 'verify:baseline,quality:evaluate:1', `only the baseline and one evaluation, got ${calls.join()}`],
@@ -1630,6 +1630,91 @@ scenarios.push(
     args: { ...SARGS, pluginRoot: undefined },
     responder: qbuild,
     expect: ({ prompts }) => [[noStructure(prompts), 'no prompt names a script it cannot find']],
+  },
+)
+
+// ── design conformance (on when the repository's harness config turns on `conformance`) ──
+const CARGS = { ...LOOP_ARGS, pluginRoot: '/plugin', capabilities: { conformance: true } }
+const CONFORM_RUN = 'node /plugin/scripts/conformance.mjs prepare --run-dir /run --since build'
+const cres = (requirement, status, o = {}) => ({ requirement, mandatory: true, status, evidence: ['src/orders.js:3 pages by cursor'], safe: false, ...o })
+const conformed = (results = [cres('D1', 'satisfied')], unexpected = []) => ({ judgedAt: 'tree1', results, unexpected })
+const withConform = (answer, base = qbuild) => (l, p) => (l === 'conform' ? answer : base(l, p))
+const noConformance = (prompts) => Object.values(prompts).every((p) => !p.includes('conformance.mjs'))
+
+scenarios.push(
+  {
+    name: 'conformance on — an independent reviewer checks the built code against the approved design, after Polish',
+    args: CARGS,
+    responder: withConform(conformed()),
+    expect: ({ result, calls, prompts, agentTypes }) => [
+      [prompts.conform.includes(CONFORM_RUN) && prompts.conform.includes('/plugin/references/conformance.md'), 'it prepares the evidence and follows the reference'],
+      [agentTypes.conform === 'masterdevs:reviewer', 'the check is independent of the engineer'],
+      [!prompts.conform.includes(IMPL_NOTES), "the check must not see the implementer's reasoning"],
+      [calls.indexOf('conform') > calls.indexOf('polish'), 'it judges the code as Polish left it'],
+      [result.outcome === 'passed' && result.conformance.needsYou.length === 0, `got ${result.outcome}`],
+      [result.conformance.judgedAt === 'tree1', 'the answer travels to the skill, which records it'],
+    ],
+  },
+  {
+    name: 'conformance on — a mandatory deviation or a change the plan never named needs a person; advice does not',
+    args: CARGS,
+    responder: withConform(conformed([cres('D1', 'violated', { actual: 'offset paging' }), cres('P.CP3', 'violated', { mandatory: false })],
+      [{ id: 'added:api:POST /orders/export', beneficial: true, why: 'customers asked' }])),
+    expect: ({ result }) => [
+      [result.outcome === 'needs-attention', `got ${result.outcome}`],
+      [result.conformance.needsYou.map((x) => x.requirement || x.id).join() === 'D1,added:api:POST /orders/export',
+        `only the mandatory deviation and the unexpected change, got ${JSON.stringify(result.conformance.needsYou)}`],
+    ],
+  },
+  {
+    name: 'conformance and quality on — a safe deviation joins the first checked quality batch, and is settled there',
+    args: { ...CARGS, capabilities: { conformance: true, quality: true } },
+    responder: withConform(conformed([cres('D1.C1', 'violated', { safe: true, significance: 'medium', remediation: 'cap the page at 100' }),
+      cres('D3', 'not implemented', { safe: false }), cres('D1', 'satisfied')]), quality({ evaluate: () => qeval([]) })),
+    expect: ({ result, calls, prompts }) => [
+      [calls.indexOf('conform') < calls.indexOf('quality:evaluate:1'), 'conformance runs before the quality stage'],
+      [prompts['quality:fix:1.1'].includes('conformance:D1.C1') && prompts['quality:fix:1.1'].includes('cap the page at 100'), 'the safe deviation is a quality finding'],
+      [!Object.values(prompts).some((p) => p.includes('conformance:D3')), 'a deviation that is not safe never reaches an engineer'],
+      [result.quality.batches[0].status === 'accepted', 'a reviewer who did not write the fix accepted it'],
+      [result.conformance.needsYou.map((x) => x.requirement).join() === 'D3', `only the unsafe one is left, got ${JSON.stringify(result.conformance.needsYou)}`],
+    ],
+  },
+  {
+    name: 'conformance and quality on — a safe deviation whose fix is not accepted still needs a person',
+    args: { ...CARGS, capabilities: { conformance: true, quality: true } },
+    responder: withConform(conformed([cres('D1.C1', 'violated', { safe: true })]),
+      quality({ evaluate: () => qeval([]), check: (p) => qcheck(p, { resolved: [] }) })),
+    expect: ({ result }) => [
+      [result.conformance.needsYou.map((x) => x.requirement).join() === 'D1.C1', `got ${JSON.stringify(result.conformance.needsYou)}`],
+      [result.outcome === 'needs-attention', `got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'conformance on — no answer from the check is a failure, never a pass',
+    args: CARGS,
+    responder: withConform(null),
+    expect: ({ result }) => [[result.agentFailures.includes('conform') && result.outcome === 'needs-attention', `got ${result.outcome}`]],
+  },
+  {
+    name: 'conformance off — no agent hears of it',
+    args: { ...CARGS, capabilities: {} },
+    responder: qbuild,
+    expect: ({ result, calls, prompts }) => [
+      [!calls.includes('conform') && result.conformance === undefined, 'no check and no field with the flag off'],
+      [noConformance(prompts), 'no prompt names the conformance script'],
+    ],
+  },
+  {
+    name: 'conformance on without pluginRoot — treated as off, since the script cannot be named',
+    args: { ...CARGS, pluginRoot: undefined },
+    responder: qbuild,
+    expect: ({ calls }) => [[!calls.includes('conform'), 'no check it cannot run']],
+  },
+  {
+    name: 'conformance on without a run directory — treated as off, since there is no approved plan to read',
+    args: { ...CARGS, runDir: undefined },
+    responder: qbuild,
+    expect: ({ calls }) => [[!calls.includes('conform'), 'no check without the plan it checks against']],
   },
 )
 

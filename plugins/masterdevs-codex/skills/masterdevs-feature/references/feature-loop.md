@@ -149,6 +149,10 @@ If safe medium/low revisions remain, run one fresh `$masterdevs-engineer` Polish
 
 If verification fixes landed after review, run one final pass with the panel resolved above, scoped only to those fixes. Reviewer and engineer agents return Playbook candidates; serialize candidate-file updates in the parent after all concurrent agents finish. Never let concurrent subagents write candidate files. No loop step ever writes the gold lane — it is human-captured through `$masterdevs-gold` and read-only to every agent here.
 
+### Conform
+
+Only when `capabilities.conformance` is true, and only after Verify passed with no conflicts, impossible criteria or environment issues. It runs after Polish and before Quality. A fresh read-only `$masterdevs-reviewer` reads `$PLUGIN_ROOT/references/conformance.md` and follows it, starting with `node "$PLUGIN_ROOT/scripts/conformance.mjs" prepare --run-dir "<runDir>" --since build`. It judges the code, never the implementer's notes. A deviation it marks `safe` becomes a Quality finding with id `conformance:<requirement>` and `autonomous: true`, fixed and checked in a batch. Every other mandatory deviation, every mandatory requirement it could not verify, and every unexpected consequential change goes to the user, and the run is not `passed` while one remains. Without Quality, a safe deviation also goes to the user, never to an unchecked edit. Save the answer as `conformance` in `changes.json`.
+
 ### Quality
 
 An independent check of the working code, fixed in small checked batches. `$PLUGIN_ROOT/references/quality.md` holds the rubric, the finding fields, and the rules for what may be fixed without a person.
@@ -179,7 +183,7 @@ When `capabilities.structure` is true, map what the build changed for the person
 node "$PLUGIN_ROOT/scripts/structure.mjs" diff --run-dir "<runDir>" --since build --out "<runDir>/structure" --standalone
 ```
 
-**Save the result** — the outcome, the changed files, the criteria results, environment issues, unresolved blocking findings, the hygiene lists, any `quality` report and any blocking architecture rules — as `changes.json`.
+**Save the result** — the outcome, the changed files, the criteria results, environment issues, unresolved blocking findings, the hygiene lists, any `quality` report, any `conformance` answer and any blocking architecture rules — as `changes.json`.
 
 **Outcome.** `passed` means proven: the suite passed **and** the running feature was exercised. When the live check was required and did not run, the outcome is `not-proven` — never `passed`.
 
@@ -190,11 +194,17 @@ node "$PLUGIN_ROOT/scripts/harness.mjs" record --run-dir "<runDir>" --outcome "<
 node "$PLUGIN_ROOT/scripts/harness.mjs" protected --run-dir "<runDir>" --since build --plan "<runDir>/plan.json"
 ```
 
+When `capabilities.conformance` is true, record the conformance answer against the approved design and the head tree after `changes.json` is saved. Exit 1 means it does not conform or the evidence is not enough. Give the user the path of `conformance.html`. If the user pastes a review from the page's **Copy answers**, save it as `<runDir>/conformance/review.json` and run `conformance.mjs feedback --run-dir "<runDir>" --file "<runDir>/conformance/review.json" --by "<the user>"`. Before a push, `conformance.mjs status --run-dir "<runDir>"` says whether a later change reopened a requirement.
+
+```bash
+node "$PLUGIN_ROOT/scripts/conformance.mjs" record --run-dir "<runDir>" --since build --standalone
+```
+
 ## 8. Reporting
 
 Read `$PLUGIN_ROOT/references/reporting.md`. Report against the confirmed success criteria, not an internal status.
 
-Needs-you items include conflicts, impossible criteria, environment failures, risky verification steps, unresolved critical/high findings, blocking escalations, a live check that did not run, any protected file the build changed, and any blocking architecture rule. Each gets a recommendation and default. For the record, summarize polish, punted items, deferred items, and resolved escalations in one line each. When decisions were reviewed, give the number answered and `reviewMinutes` from `decisions.mjs check`. When the structural review ran, give its headline lines, every high-risk unit, and what it could not see; never call a part unchanged that no extractor read. State which tests and live checks actually ran, whether the last full-suite fingerprint still matches, and the artifact paths.
+Needs-you items include conflicts, impossible criteria, environment failures, risky verification steps, unresolved critical/high findings, blocking escalations, a live check that did not run, any protected file the build changed, any blocking architecture rule, and each conformance item that needs the user. Each gets a recommendation and default. For the record, summarize polish, punted items, deferred items, and resolved escalations in one line each. When decisions were reviewed, give the number answered and `reviewMinutes` from `decisions.mjs check`. When the structural review ran, give its headline lines, every high-risk unit, and what it could not see; never call a part unchanged that no extractor read. When conformance ran, give its headline; `insufficient` is never conformance. State which tests and live checks actually ran, whether the last full-suite fingerprint still matches, and the artifact paths.
 
 Record `completed`, `needs-attention`, or `blocked` before returning; a `not-proven` run is `needs-attention`. Keep the report under the shared 25-line cap.
 

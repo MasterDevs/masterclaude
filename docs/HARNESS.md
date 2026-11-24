@@ -21,6 +21,7 @@ Research → Plan (stop for approval) → Implement → Refactor → Verify ∥ 
 | The repository's own rules | `scripts/patterns.mjs`, `scripts/fitness.mjs` | `.masterdevs/patterns/`, `.masterdevs/rules/` in the target repository |
 | Decision review | `scripts/decisions.mjs`, `scripts/decisions-page.mjs` | `plan.json`, `decisions.json` in the run directory |
 | Structural review | `scripts/structure.mjs` | `.masterdevs/extractors/` in the target repository; `structure/` in the run directory |
+| Design conformance | `scripts/conformance.mjs`, `references/conformance.md` | `plan.json`, `decisions.json`, pinned patterns; `conformance/` in the run directory |
 | Review pages | `scripts/page.mjs`: escaping, theme, Mermaid diagrams, sending answers back | — |
 | Codex | `plugins/masterdevs-codex/` runs the same loop as skills; shared scripts are byte-identical copies | same files |
 
@@ -67,6 +68,8 @@ means needs a new version number. Shapes are added when a capability first needs
 | `rule/1` | `fitness` | id, version, severity, mode, scope, the command that checks it, how to read its output, remediation, examples |
 | `extractor/1` | `structure` | id, the command that extracts one revision's structure, the files it covers, paths to link in |
 | `snapshot/1` | `structure` | one revision's tree, the extractor settings, each extractor's outcome, the parts, links and limitations found |
+| `requirement/1` | `conformance` | one checkable part of the approved design: where it came from, what must and must not be there, the variation allowed, its scope, how it is checked, whether it is mandatory |
+| `conformance/1` | `conformance` | one check of the code against the design: the design and code revisions, each requirement's status with evidence, unexpected changes, conflicts, gaps, the outcome |
 
 **Missing evidence is never success.** `overallOutcome` gives `passed` only when at least one check ran,
 every required check passed, and each passed check carries evidence. Otherwise it says which check
@@ -81,6 +84,7 @@ fell short and why: `unavailable`, `skipped`, `uncertain`, `failed` or `error`.
 | `decisions` | The Architect lists the few consequential choices in the plan, each with options, evidence and diagrams. A person reviews those one at a time on a page instead of reading every step; changing one sends one line to the Architect, and only the decisions that rest on a changed one reopen. The build does not start while a required decision is open, and every build agent and the reviewer get the approved choices. | Architect prompt and a build guard in `feature-loop.js`; `decisions.mjs` at the plan stop; the approved choices travel in the manifest |
 | `fitness` | The repository's architecture rules, each run by a tool the repository already has. Every agent that changes code runs them on its files before it returns; Verify reports a blocking failure as a failure; the skill runs them once more on the whole change after the build. | Engineer and Verify prompts in `feature-loop.js`; `fitness.mjs run --since build` after the build |
 | `structure` | A map of the finished change for its reviewer: the repository's extractors read the base and the head on their own, and the change is grouped into review units by plan step or by the links between parts, with risk, diagrams and the source of every claim. The reviewer agent uses it high risk first; the person gets a page and a pull request summary. | Reviewer prompt in `feature-loop.js`; `structure.mjs diff --since build` after the build |
+| `conformance` | A check that the built code keeps the design a person approved: the plan's decisions and the pinned patterns become requirements, repository rules settle what they can, and a fresh reviewer judges the rest from the code. Safe fixes go to quality batches; every other deviation, anything it could not verify, and every unplanned consequential change goes to a person. | Conform agent in `feature-loop.js` after Polish, before Quality; `conformance.mjs record --since build` after the build |
 | `quality` | An independent quality check of the finished code, then fix batches of up to 3 findings. A reviewer who did not write a fix checks it; a fix that is not accepted is undone with `harness.mjs restore`. Nothing is committed. Also runs on its own as `/masterdevs:review fix`. | In `feature-loop.js`, in place of Polish; rubric and fix rules in `references/quality.md`; framework rules in the repository's `.masterdevs/quality/` |
 
 ## Approved patterns
@@ -203,6 +207,34 @@ grouped by purpose. It complements the diff and never replaces it.
   exact revision.
 - **Measured** by review minutes and the material changes the reviewer says the page missed, recorded with
   `structure.mjs feedback --by`.
+
+## Design conformance
+
+`scripts/conformance.mjs` checks whether the built code keeps the approved design. It never changes the
+design to match the code.
+
+- **Requirements come from what a person approved.** Each decision gives one requirement for its chosen
+  option (the other options are prohibited) and one per constraint. A delegated decision gives only its
+  constraints, with any option inside them as a permitted variation. A deferred decision is advice. Each
+  pinned pattern gives one requirement per constraint and one per prohibited approach; a pinned deviation
+  is a permitted variation. Examples, evidence and options nobody chose are never requirements.
+- **Deterministic checks first.** A requirement that names a repository rule is settled by that rule
+  (`fitness.mjs`). Consequential changes no plan step names come from the structural review: a change to an
+  API, data or a workflow, a breaking change, a security change, or a new link to an unplanned part.
+- **The evaluator judges the rest** (`references/conformance.md`), reading the code and never the
+  implementer's notes. `record` checks its answers: a status without evidence, a variation nobody allowed,
+  an exception that does not cover the files, or a judgment made before the code in its scope changed again
+  does not count.
+- **Outcome:** `insufficient` when the design was not approved, there is nothing to check, or a mandatory
+  requirement could not be verified; `deviates` for a mandatory deviation or any unexpected change;
+  otherwise `conforms`. Not enough evidence is never conformance.
+- **An exception to a decision is a new decision.** Only patterns have exceptions (`exception/1`).
+- **History:** `conformance.json` keeps every run. `status` names the requirements a later change to the
+  code or the design reopened.
+- **Measured** by review minutes and the deviations the reviewer says the page missed, recorded with
+  `conformance.mjs feedback --by`.
+- **Limit:** a conflict between an approved choice and a pinned pattern is found by text only, when the
+  choice names an approach the pattern prohibits.
 
 ## Adding a capability
 

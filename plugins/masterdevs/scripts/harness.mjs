@@ -305,6 +305,31 @@ export const CONTRACTS = {
     relations: { type: 'array', required: true },
     limitations: { type: 'array', required: true },
   },
+  // One part of the approved design, as `scripts/conformance.mjs` checks it: where it came from, what must and
+  // must not be there, what may differ, and how it is checked.
+  requirement: {
+    id: { type: 'string', required: true },
+    source: { type: 'object', required: true },
+    category: { type: 'string', required: true },
+    scope: { type: 'array', required: true },
+    mandatory: { type: 'boolean', required: true },
+    prohibits: { type: 'array', required: true },
+    verify: { type: 'object', required: true },
+    exceptions: { type: 'array', required: true },
+  },
+  // One conformance result, bound to the design revision and the code tree it judged.
+  conformance: {
+    at: { type: 'string', required: true },
+    outcome: { type: 'string', required: true, oneOf: ['conforms', 'deviates', 'insufficient'] },
+    design: { type: 'object', required: true },
+    head: { type: 'object', required: true },
+    counts: { type: 'object', required: true },
+    results: { type: 'array', required: true },
+    unexpected: { type: 'array', required: true },
+    conflicts: { type: 'array', required: true },
+    gaps: { type: 'array', required: true },
+    needsYou: { type: 'array', required: true },
+  },
   // A person's permission to depart from one version of a pattern, in one place, until a date.
   exception: {
     pattern: { type: 'string', required: true },

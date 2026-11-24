@@ -619,6 +619,30 @@ const QUALITY_CHECK_SCHEMA = {
   },
 }
 
+// The conformance check's answer (see references/conformance.md). Its statuses match scripts/conformance.mjs,
+// which checks the answer again against the evidence before anything is recorded.
+const CONFORMANCE_DEVIATES = ['partially satisfied', 'violated', 'not implemented', 'conflicting requirement']
+const CONFORMANCE_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['judgedAt', 'results', 'unexpected'],
+  properties: {
+    judgedAt: str,   // the code tree `prepare` printed: a later change to those files reopens the answer
+    results: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['requirement', 'mandatory', 'status', 'evidence', 'safe'],
+      properties: {
+        requirement: str, mandatory: { type: 'boolean' },
+        status: { type: 'string', enum: ['satisfied', 'permitted variation', 'approved exception', 'unverifiable', 'not applicable', ...CONFORMANCE_DEVIATES] },
+        evidence: strs, actual: str, impact: str, reason: str, remediation: str,
+        significance: { type: 'string', enum: ['critical', 'high', 'medium', 'low'] },
+        safe: { type: 'boolean' },   // a local fix a checked quality batch may make (quality.md's autonomous rule)
+      },
+    } },
+    unexpected: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['id', 'beneficial', 'why'],
+      properties: { id: str, beneficial: { type: 'boolean' }, why: str, what: str, ref: str, category: str },
+    } },
+  },
+}
+
 const ITERATE_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['decision', 'mustFix', 'polish', 'conflicts', 'deferred'],
   properties: {
@@ -1661,6 +1685,29 @@ if (!qualityReady && polish.length && !conflicts.length && !impossibleCriteria.l
   }
 }
 
+// ── Conformance: does the built code keep the design a person approved? ──
+// After Polish and before Quality, so it judges the code as built, and a safe deviation joins the first quality
+// batch, where a reviewer who did not write the fix checks it. Every other deviation, and every consequential
+// change the plan does not name, goes to a person. The skill records the answer with conformance.mjs.
+// A quality-only pass has no approved plan and has verified nothing yet at this point, so it never gets here.
+const conformanceOn = !!(input.capabilities && input.capabilities.conformance) && !!input.pluginRoot && !!runDir
+let conformance = null
+let conformanceFindings = []
+if (conformanceOn && verifyPassed && !conflicts.length && !impossibleCriteria.length && !environmentIssues.length) {
+  phase('Conform')
+  conformance = await agent(
+    `Check whether the built code keeps the design a person approved. Read ${input.pluginRoot}/references/conformance.md ` +
+    `and follow it. Start with:\n  node ${input.pluginRoot}/scripts/conformance.mjs prepare --run-dir ${runDir} --since build\n\n` +
+    `What it is for:\n${research.requirements}` + CONTEXT_DISCIPLINE,
+    { label: 'conform', phase: 'Conform', agentType: 'masterdevs:reviewer', model: 'opus', schema: CONFORMANCE_SCHEMA }
+  )
+  if (!conformance) noAnswer('conform')
+  else conformanceFindings = conformance.results.filter((r) => r.safe && CONFORMANCE_DEVIATES.includes(r.status)).map((r) => ({
+    id: `conformance:${r.requirement}`, category: 'conformance', severity: r.significance || 'medium', confidence: 'high',
+    risk: 'low', location: r.evidence[0] || '', evidence: r.actual || r.status, rootCause: `conformance ${r.requirement}`,
+    remediation: r.remediation || `make ${r.requirement} hold as approved`, autonomous: true }))
+}
+
 // ── Quality: an independent check of the working code, fixed in small checked batches ──
 // Replaces Polish when the repository turns it on. The evaluator gets the approved intent and the code,
 // never the implementer's notes, so it judges what was built rather than what was meant. Each batch is
@@ -1779,7 +1826,7 @@ if (qualityReady && verifyPassed && !conflicts.length && !impossibleCriteria.len
     qualityReport.rounds = round
     if (ev.dimensions.length) qualityReport.dimensions = ev.dimensions
     // Ids restart each round; the round number keeps them distinct.
-    const found = round === 1 ? ev.findings : ev.findings.map((f) => ({ ...f, id: `${f.id}/${round}` }))
+    const found = round === 1 ? [...conformanceFindings, ...ev.findings] : ev.findings.map((f) => ({ ...f, id: `${f.id}/${round}` }))
     const { fix, escalate } = triage(found, seen)
     for (const f of fix) worked.set(f.id, f)
     qualityReport.escalated.push(...escalate)
@@ -1810,6 +1857,13 @@ const qualityOpen = [
   ...qualityReport.escalated.filter((f) => SEVERITY_RANK[f.severity] <= SEVERITY_RANK.high),
 ]
 const qualityUnsafe = qualityReport.batches.some((b) => b.status === 'revert-failed')
+// A mandatory requirement not met, unless an accepted quality batch fixed it, and every unexpected change.
+const conformanceFixed = new Set(qualityReport.batches.filter((b) => b.status === 'accepted').flatMap((b) => b.resolved))
+const conformanceOpen = conformance ? [
+  ...conformance.results.filter((r) => r.mandatory && (CONFORMANCE_DEVIATES.includes(r.status) || r.status === 'unverifiable')
+    && !conformanceFixed.has(`conformance:${r.requirement}`)),
+  ...conformance.unexpected,
+] : []
 
 // Final regression net over anything that landed after the last suite gate. Only polish edits can land
 // there: the verify fix loop always ENDS with a fresh verify — its own suite run — after the last fix,
@@ -1871,7 +1925,7 @@ const unresolvedBlocking = lastFindings.filter((f) => BLOCKING.has(f.severity))
 const liveProven = !liveRequired || ranLive
 const clean = verifyPassed && unresolvedBlocking.length === 0 && conflicts.length === 0
   && impossibleCriteria.length === 0 && environmentIssues.length === 0 && agentFailures.length === 0
-  && qualityOpen.length === 0 && !qualityUnsafe
+  && qualityOpen.length === 0 && !qualityUnsafe && conformanceOpen.length === 0
 
 return {
   outcome: !clean ? 'needs-attention' : (liveProven ? 'passed' : 'not-proven'),
@@ -1897,6 +1951,7 @@ return {
   deferred,                   // recorded, intentionally not addressed
   unresolvedBlocking,         // high/critical findings still open after the cap
   quality: quality ? { ...qualityReport, needsYou: qualityOpen } : undefined,
+  conformance: conformance ? { ...conformance, needsYou: conformanceOpen } : undefined,
   agentFailures,              // agents that got no answer from their model — their checks did not happen
   requirementsPath: reqPath,
   planPath: planFilePath,

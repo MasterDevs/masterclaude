@@ -234,7 +234,15 @@ When `capabilities.structure` is true, map what the build changed for the person
 node ${CLAUDE_PLUGIN_ROOT}/scripts/structure.mjs diff --run-dir "<RUN_DIR>" --since build --out "<RUN_DIR>/structure"
 ```
 
-It writes `structure.json`, `structure.html` and `structure.md` (for a pull request description). The repository's own extractors in `.masterdevs/extractors/` read the base and the head; with none, it lists files only and says so. Publish `structure.html` with the Artifact tool with `capabilities: {db: {}}` and give the link in the report. If the user sends a review from the page, read `responses/latest` with `ArtifactData`, save it as `RUN_DIR/structure/review.json`, and run `structure.mjs feedback --out "<RUN_DIR>/structure" --file "<RUN_DIR>/structure/review.json" --by "<the user>"`. Then report (Step 7).
+It writes `structure.json`, `structure.html` and `structure.md` (for a pull request description). The repository's own extractors in `.masterdevs/extractors/` read the base and the head; with none, it lists files only and says so. Publish `structure.html` with the Artifact tool with `capabilities: {db: {}}` and give the link in the report. If the user sends a review from the page, read `responses/latest` with `ArtifactData`, save it as `RUN_DIR/structure/review.json`, and run `structure.mjs feedback --out "<RUN_DIR>/structure" --file "<RUN_DIR>/structure/review.json" --by "<the user>"`.
+
+When `capabilities.conformance` is true, record whether the built code keeps the approved design. It reads the conformance answer the build saved in `changes.json`:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/conformance.mjs record --run-dir "<RUN_DIR>" --since build
+```
+
+Exit 1 means it does not conform, or the evidence is not enough to say. It writes `conformance.json` (every earlier result is kept), `conformance.html` and `conformance.md` to `RUN_DIR/conformance/`. Publish `conformance.html` with the Artifact tool with `capabilities: {db: {}}` and give the link in the report. If the user sends a review from the page, read `responses/latest` with `ArtifactData`, save it as `RUN_DIR/conformance/review.json`, and run `conformance.mjs feedback --run-dir "<RUN_DIR>" --file "<RUN_DIR>/conformance/review.json" --by "<the user>"`. Before a push, `conformance.mjs status --run-dir "<RUN_DIR>"` says whether a later change to the code or the design reopened a requirement. Then report (Step 7).
 
 ### Fields that need you
 
@@ -249,6 +257,7 @@ A build returns `{outcome, iterations, results, refactors, hygiene, changedFiles
 - **`verifyNeedsApproval` non-empty** — Verify declined to run risky/destructive steps. Surface them; the user runs or authorizes them out of band.
 - **`hygiene.remaining` non-empty** — what the repository's own tools still report on the changed files. `/masterdevs:hygiene` shows it in full.
 - **`quality`** (present only when the repository turned on `quality`) — an independent check of the finished code replaced Polish: each fix batch was checked by a reviewer who did not write it, and put back when it was not accepted. `quality.needsYou` lists what still needs a person: a finding the stage could not fix, or one it escalated because the fix would change an interface, a schema, business rules or another boundary. Give each one its `decision` and a recommendation. `quality.dimensions` holds a 1–5 score per dimension with evidence: report the lowest two, and never as a pass mark.
+- **`conformance.needsYou`** (present only when the repository turned on `conformance`) — where the built code departs from the approved design, or no one could show that it keeps it, and every consequential change no plan step names. A safe fix went to a checked quality batch; these did not. For each, the choice is the user's: fix the code, change the decision (a new plan round), or, for a pattern, grant an exception. Recommend one, and default to fixing the code.
 
 ## Step 7 — Report
 
@@ -257,7 +266,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/reporting.md` and follow it. That file ow
 Feature-run specifics on top of it:
 
 - **Bottom line** is framed against the success criteria from the confirmed intent — not against the `outcome` word. `not-proven` is never rounded up to "done".
-- **Needs you** draws from `conflicts`, `escalations`, `environmentIssues`, `verifyNeedsApproval`, `unresolvedBlocking`, `agentFailures`, an unproven live check, and any protected file the build changed. Each gets a recommendation and a stated default.
+- **Needs you** draws from `conflicts`, `escalations`, `environmentIssues`, `verifyNeedsApproval`, `unresolvedBlocking`, `agentFailures`, `conformance.needsYou`, an unproven live check, and any protected file the build changed. When conformance ran, give its headline and say `insufficient` in those words: not enough evidence is never conformance. Each gets a recommendation and a stated default.
 - **For the record** covers `polishApplied` (say plainly: regression-checked, **not** re-reviewed — that trade is deliberate), `punted` (the backlog this run generated), `deferred`, and any escalations the agents resolved themselves. One line each.
 - **`suiteGreen` is the worktree fingerprint the full test suite last passed on.** It speaks only for the suite — `verifyPassed` covers the live criteria. Do not re-run the suite in this session (before a push, in a pre-push check, when asked "are the tests green?") without first recomputing the fingerprint and comparing: `IDX="$(mktemp -u)"; GIT_INDEX_FILE="$IDX" git add -A >/dev/null && GIT_INDEX_FILE="$IDX" git write-tree; rm -f "$IDX"` (leaves the worktree and real index untouched — stages into a throwaway index). Match → the suite result stands; say so instead of re-running. No match (new edits, a merge, a rebase) → a re-run is justified. A full suite is minutes of wall clock; re-running it on an unchanged tree was one of the largest measured time costs of this loop.
 - **Stats line:** wall clock, agents, `outputTokens`, `RUN_DIR`, and the **interruption count** for this feature — interview and plan gate included. That last number is the metric this design optimizes, so it belongs in every report.
