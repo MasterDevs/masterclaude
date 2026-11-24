@@ -62,6 +62,10 @@ jobs:
       - name: Design conformance scenarios
         run: node scripts/conformance-scenarios.mjs
 
+      # Maintenance must never flood reviewers or touch active feature work.
+      - name: Maintenance scenarios
+        run: node scripts/maintenance-scenarios.mjs
+
       # The Playbook's promotion gate decides what every future agent loads.
       - name: Playbook scenarios
         run: node scripts/playbook-scenarios.mjs

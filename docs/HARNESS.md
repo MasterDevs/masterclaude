@@ -22,6 +22,7 @@ Research → Plan (stop for approval) → Implement → Refactor → Verify ∥ 
 | Decision review | `scripts/decisions.mjs`, `scripts/decisions-page.mjs` | `plan.json`, `decisions.json` in the run directory |
 | Structural review | `scripts/structure.mjs` | `.masterdevs/extractors/` in the target repository; `structure/` in the run directory |
 | Design conformance | `scripts/conformance.mjs`, `references/conformance.md` | `plan.json`, `decisions.json`, pinned patterns; `conformance/` in the run directory |
+| Maintenance | `scripts/maintenance.mjs`, `skills/maintain/` | `.masterdevs/maintenance.json` in the target repository; the inventory in the git directory |
 | Review pages | `scripts/page.mjs`: escaping, theme, Mermaid diagrams, sending answers back | — |
 | Codex | `plugins/masterdevs-codex/` runs the same loop as skills; shared scripts are byte-identical copies | same files |
 
@@ -69,6 +70,7 @@ means needs a new version number. Shapes are added when a capability first needs
 | `extractor/1` | `structure` | id, the command that extracts one revision's structure, the files it covers, paths to link in |
 | `snapshot/1` | `structure` | one revision's tree, the extractor settings, each extractor's outcome, the parts, links and limitations found |
 | `requirement/1` | `conformance` | one checkable part of the approved design: where it came from, what must and must not be there, the variation allowed, its scope, how it is checked, whether it is mandatory |
+| `debt/1` | `maintenance` | one item of accumulated debt: its cause, files, evidence, severity, confidence, effort, risk, status, when it was first and last found, and what runs and people did with it |
 | `conformance/1` | `conformance` | one check of the code against the design: the design and code revisions, each requirement's status with evidence, unexpected changes, conflicts, gaps, the outcome |
 
 **Missing evidence is never success.** `overallOutcome` gives `passed` only when at least one check ran,
@@ -85,6 +87,7 @@ fell short and why: `unavailable`, `skipped`, `uncertain`, `failed` or `error`.
 | `fitness` | The repository's architecture rules, each run by a tool the repository already has. Every agent that changes code runs them on its files before it returns; Verify reports a blocking failure as a failure; the skill runs them once more on the whole change after the build. | Engineer and Verify prompts in `feature-loop.js`; `fitness.mjs run --since build` after the build |
 | `structure` | A map of the finished change for its reviewer: the repository's extractors read the base and the head on their own, and the change is grouped into review units by plan step or by the links between parts, with risk, diagrams and the source of every claim. The reviewer agent uses it high risk first; the person gets a page and a pull request summary. | Reviewer prompt in `feature-loop.js`; `structure.mjs diff --since build` after the build |
 | `conformance` | A check that the built code keeps the design a person approved: the plan's decisions and the pinned patterns become requirements, repository rules settle what they can, and a fresh reviewer judges the rest from the code. Safe fixes go to quality batches; every other deviation, anything it could not verify, and every unplanned consequential change goes to a person. | Conform agent in `feature-loop.js` after Polish, before Quality; `conformance.mjs record --since build` after the build |
+| `maintenance` | Separate maintenance rounds, never a feature stage: scans keep an inventory of debt with evidence, and one small low-risk item at a time is fixed by the quality pass on its own branch and delivered for review — paused when reviewers are busy, during a freeze, or when the change would touch active feature work. | `/masterdevs:maintain`; `maintenance.mjs`; `files` and `focus` on a quality-only `feature-loop.js` call |
 | `quality` | An independent quality check of the finished code, then fix batches of up to 3 findings. A reviewer who did not write a fix checks it; a fix that is not accepted is undone with `harness.mjs restore`. Nothing is committed. Also runs on its own as `/masterdevs:review fix`. | In `feature-loop.js`, in place of Polish; rubric and fix rules in `references/quality.md`; framework rules in the repository's `.masterdevs/quality/` |
 
 ## Approved patterns
@@ -235,6 +238,54 @@ design to match the code.
   `conformance.mjs feedback --by`.
 - **Limit:** a conflict between an approved choice and a pinned pattern is found by text only, when the
   choice names an approach the pattern prohibits.
+
+## Maintenance
+
+`scripts/maintenance.mjs` decides what a maintenance round looks at, what it works on next, and when it
+stops. The finding, fixing and checking are the quality pass (`references/quality.md`), run on named files
+as they stand (`files`) and, for a task, on one deficiency only (`focus`).
+
+```json
+{ "version": 1, "allowRisk": "low",
+  "limits": { "openTasks": 2, "tasksPerWeek": 3, "files": 5, "lines": 200, "scanFiles": 40, "concurrent": 1, "tokensPerWeek": 0 },
+  "hotspotDays": 90, "activeDays": 14, "exclude": ["vendor/**"],
+  "freezes": [{ "from": "2026-12-20", "to": "2027-01-04", "reason": "release" }], "deliver": "branch" }
+```
+
+`.masterdevs/maintenance.json` in the target repository; every key is optional, and those are the defaults
+(no freezes and no exclusions by default).
+
+- **Scans:** `full`, `recent`, `module`, `hotspot` (files changed in the last `hotspotDays`), `recurring`
+  (files of debt found more than once) and `deprecated` (files in the scope of a deprecated pattern). The
+  most-changed files come first; a scan capped by `scanFiles` says how many it left out.
+- **Inventory:** one `debt/1` item per cause, in the git directory, so every worktree shares it and it is
+  never part of a change. A scan is told the known items in its files and reuses their ids. An item in the
+  scanned files that is not found again is closed. Healthy code gives an empty scan and nothing to do.
+- **Risk:** high for a fix the quality rubric does not allow without a person (interfaces, stored data,
+  business rules, authorization, workflows, boundaries); moderate for consolidation, responsibilities,
+  shared utilities and tests; else low. Above `allowRisk` (at most `moderate`) an item becomes a proposal
+  for a person, with a plan written by the plan skill. It is never edited unattended.
+- **Order:** severity × confidence × how often the files change × how often the debt was found again,
+  divided by effort × risk. The parts are returned with the order. Nothing reports a single quality score.
+- **Backpressure:** no new task during a freeze, while `concurrent` runs are in progress, while
+  `openTasks` changes wait for review, after `tasksPerWeek` deliveries in 7 days, or past `tokensPerWeek`.
+  An item is skipped when its files are above the `files` limit, are changed on a branch with commits in
+  the last `activeDays`, or are held by another maintenance change.
+- **Isolation:** a task starts only on a clean checkout of the target or a `maintenance/` branch, on its
+  own branch from the target. Before delivery, `ready` compares the change with the latest target: a
+  target that changed the task's files means rebase and check again; a change above the `files` or `lines`
+  limit, outside the task's files (tests excepted), or empty is not delivered.
+- **Lifecycle:** `settle` reads the fix run: fixed, already gone (closed), blocked by a failing baseline
+  (not an attempt), or failed (put back; the second failure stops for a person). `record` keeps delivery,
+  merge, rejection with its reason, and revert. A revert, two rejections of one kind of change, or new
+  debt that would rework a maintenance change merged in the last 60 days stops for a person.
+- **Delivery:** `describe` writes the pull request body: the debt, why now, the change, its scope, the
+  behavior kept, verification, risk, the approved patterns it cites, and the structural review when one
+  ran. `deliver: "branch"` (the default) commits on the maintenance branch and pushes nothing.
+- **Health:** new, resolved and outstanding debt, hotspots, deprecated patterns still in use, recurring
+  kinds of debt, review outcomes with reasons, regressions and cost, with proposals to prevent recurring
+  debt through a pattern or a rule that a person approves.
+- **Measured** by changes merged against the review load (`review.waiting`) and the regression count.
 
 ## Adding a capability
 

@@ -331,6 +331,23 @@ export const CONTRACTS = {
     needsYou: { type: 'array', required: true },
   },
   // A person's permission to depart from one version of a pattern, in one place, until a date.
+  // One item of accumulated debt in the maintenance inventory, with what people and runs did with it.
+  debt: {
+    id: { type: 'string', required: true },
+    category: { type: 'string', required: true },
+    rootCause: { type: 'string', required: true },
+    files: { type: 'array', required: true },
+    severity: { type: 'string', required: true },
+    confidence: { type: 'string', required: true },
+    effort: { type: 'string', required: true, oneOf: ['small', 'medium', 'large'] },
+    risk: { type: 'string', required: true, oneOf: ['low', 'moderate', 'high'] },
+    status: { type: 'string', required: true, oneOf: ['open', 'in-progress', 'fixed', 'delivered', 'resolved', 'proposed', 'declined', 'escalated'] },
+    recurrences: { type: 'number', required: true },
+    attempts: { type: 'number', required: true },
+    firstSeen: { type: 'object', required: true },
+    lastSeen: { type: 'object', required: true },
+    history: { type: 'array', required: true },
+  },
   exception: {
     pattern: { type: 'string', required: true },
     version: { type: 'number', required: true },

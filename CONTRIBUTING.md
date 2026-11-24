@@ -60,6 +60,7 @@ node scripts/playbook-scenarios.mjs      # promotion, and bugs recorded after a 
 node scripts/harness-scenarios.mjs       # capability flags, record shapes, execution record, protected files, patterns, architecture rules, decision review
 node scripts/structure-scenarios.mjs     # structural review: base and head extraction, renames, risk, units, diagrams, the page
 node scripts/conformance-scenarios.mjs   # design conformance: requirements, rule checks, unexpected changes, the outcome, staleness
+node scripts/maintenance-scenarios.mjs   # maintenance: scans, the inventory, the next task and its limits, readiness, health
 ```
 
 `loop-scenarios.mjs` runs the **real** `feature-loop.js` against a stubbed agent layer, so every branch

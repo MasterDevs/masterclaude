@@ -38,8 +38,8 @@ style preference that the repository does not hold, and do not count lines as a 
 
 - `id`: short and stable, such as `Q1`. `rootCause`: one line naming the cause, so two symptoms of
   one cause become one finding.
-- `severity` (critical, high, medium, low, informational), `confidence` (high, medium, low) and `risk`
-  of the fix (low, medium, high) are separate judgments.
+- `severity` (critical, high, medium, low, informational), `confidence` (high, medium, low), `risk`
+  of the fix (low, medium, high) and its `effort` (small, medium, large) are separate judgments.
 - `location`, `evidence` (what you read, with the line), and `remediation` (the change to make).
 - `autonomous`: true only when the fix is one of these: a name, a local simplification, dead or
   duplicate code this change added, reuse of equivalent existing logic, a pattern the repository

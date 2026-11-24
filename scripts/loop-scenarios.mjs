@@ -1481,8 +1481,22 @@ scenarios.push(
     expect: ({ result, calls, prompts }) => [
       [calls.join() === 'verify:baseline,quality:evaluate:1', `only the baseline and one evaluation, got ${calls.join()}`],
       [prompts['quality:evaluate:1'].includes('git diff main'), 'the evaluation covers the branch since its base'],
+      [!prompts['quality:evaluate:1'].includes('Check only this one deficiency'), 'without a focus every finding counts'],
       [result.quality.open.length === 1, 'the finding is reported'],
       [result.outcome === 'needs-attention', `open findings are not passed, got ${result.outcome}`],
+    ],
+  },
+  {
+    name: 'maintenance task — the quality pass checks named files as they stand, for one deficiency only',
+    args: { brief: 'Maintenance task D-1', playbookDir: '/pb', runDir: '/run', startFrom: 'quality', base: 'main',
+      pluginRoot: '/plugin', userReviewers: [], files: ['src/orders.js'], focus: 'orders repeats the paging rule' },
+    responder: quality({ evaluate: () => qeval([]) }),
+    expect: ({ result, prompts }) => [
+      [prompts['quality:evaluate:1'].includes('these files as they stand, not a diff: src/orders.js'), 'the named files, not the diff'],
+      [!prompts['quality:evaluate:1'].includes('git diff main'), 'no branch diff when files are named'],
+      [prompts['quality:evaluate:1'].includes('Check only this one deficiency') && prompts['quality:evaluate:1'].includes('orders repeats the paging rule'),
+        'the evaluator checks only the task'],
+      [result.quality.batches.length === 0 && result.quality.open.length === 0, 'a deficiency already gone gives nothing to fix'],
     ],
   },
 )

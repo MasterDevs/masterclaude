@@ -33,6 +33,8 @@ export const meta = {
 //                  `quality` replaces Polish with an independent quality check and checked fix batches.
 // A standalone quality check of an existing branch (no research, plan or build):
 //   startFrom: 'quality', base: <ref>, evaluateOnly?: true — needs pluginRoot and runDir.
+//   files?: [...] checks those files as they stand instead of the branch's diff; focus?: '…' checks only that
+//   one deficiency (a maintenance task, scripts/maintenance.mjs).
 // Optional on the first call:
 //   persist: true  — also have one agent write requirements.json and plan.json into runDir. The skill
 //                  normally copies them out of the run's own records at no model cost; this is the
@@ -584,6 +586,7 @@ const QUALITY_SCHEMA = {
         rootCause: { type: 'string' },     // two symptoms of one cause are one finding
         autonomous: { type: 'boolean' },   // false: a person decides (see references/quality.md)
         decision: { type: 'string' },      // what that person must decide
+        effort: { type: 'string', enum: ['small', 'medium', 'large'] },   // of the fix; ranks maintenance work
       },
     } },
     dimensions: { type: 'array', items: {   // a 1–5 score per dimension, with evidence; never a gate
@@ -1803,7 +1806,10 @@ if (startFrom === 'quality' && qualityReady) {
 if (qualityReady && verifyPassed && !conflicts.length && !impossibleCriteria.length && !environmentIssues.length) {
   const seen = new Set()
   const worked = new Map()   // every finding sent to an engineer, by id
-  const scope = startFrom === 'quality'
+  const files = Array.isArray(input.files) ? input.files.filter((f) => typeof f === 'string' && f) : []
+  const scope = startFrom === 'quality' && files.length
+    ? `these files as they stand, not a diff: ${files.join(', ')}`
+    : startFrom === 'quality'
     ? `everything that differs from ${input.base || 'the default branch'}, committed or not (\`git diff ${input.base || 'HEAD'}\`, \`git status\`)`
     : `these files: ${changedFiles.join(', ')}`
   let batchNo = 0
@@ -1813,6 +1819,8 @@ if (qualityReady && verifyPassed && !conflicts.length && !impossibleCriteria.len
     const ev = await agent(
       `Evaluate the quality of this working change. Read ${qualityRef} first and follow its Evaluate and ` +
       `Each finding sections.\n\nThe change: ${scope}.\n\nWhat it is for:\n${research.requirements}\n\n` +
+      (input.focus ? `Check only this one deficiency, and report nothing else. If the code no longer has it, return ` +
+        `no findings:\n${input.focus}\n\n` : ``) +
       (plan.steps.length ? `The approved plan (to judge deviations from it):\n${planBlock}\n\n` : ``) +
       (round === 1 && polish.length
         ? `A reviewer flagged these smaller items. Check each against the code and report it only if it holds:\n` +

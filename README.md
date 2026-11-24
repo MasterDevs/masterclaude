@@ -69,6 +69,7 @@ A run reports `passed` only when the running feature was exercised; tests alone 
 | `/masterdevs:research <idea>` | Just the interview — turns a fuzzy idea into settled intent. Builds nothing. |
 | `/masterdevs:plan <ask>` | Just the design — a plan to argue with. Builds nothing. |
 | `/masterdevs:review` | Just the review panel over your current diff. No plan or loop needed. |
+| `/masterdevs:maintain` | Pay down accumulated debt apart from feature work: one small, checked, low-risk change at a time, paused when reviewers are busy. |
 | `/masterdevs:hygiene` | Run the repository's own lint, format, type and complexity tools on the files you changed. Never changes logic or weakens a test. |
 | `/masterdevs:playbook` | Curate what the agents have learned — promote, reject, or prune. |
 | `/masterdevs:roster` | Register a specialist reviewer into the review panel. |

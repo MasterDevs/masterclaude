@@ -62,6 +62,7 @@ Priority hierarchy governing all generated code: **security > reliability/correc
 | `/masterdevs:plan <ask>` | Just the design — an implementation plan to argue with. Builds nothing. |
 | `/masterdevs:review` | Just the review panel, over your current diff. Doesn't need a plan or a loop. |
 | `/masterdevs:hygiene` | Run the repository's own lint, format, type and complexity tools on the files you changed. Applies only the tools' own fixes; never changes logic or weakens a test. |
+| `/masterdevs:maintain` | Repository maintenance apart from feature work: scan for debt, keep an inventory, fix one small low-risk item at a time on its own branch, and pause when reviewers are busy. Needs `capabilities.maintenance`. |
 | `/masterdevs:playbook` | Review, promote, or prune staged pattern/lesson candidates — the only gate into promoted knowledge. |
 | `/masterdevs:roster` | Register a specialist reviewer (any installed plugin's agent) into the Review Panel. |
 | `/masterdevs:gold` | Capture a curated example of good code, an abstraction, or a design — and send it to the public repo, your team's repo, or just this machine. The only way entries get there. |
