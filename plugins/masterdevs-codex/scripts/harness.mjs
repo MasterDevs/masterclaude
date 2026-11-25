@@ -11,8 +11,9 @@
 //   node harness.mjs restore   --run-dir <dir> --to <label> [--repo <dir>]      # put the files back to a checkpoint
 //
 // Every capability is OFF until `.masterdevs/harness.json` turns it on, so a repository without that
-// file runs the feature loop exactly as before. Unknown keys are refused: a typo would otherwise turn a
-// capability off without a word.
+// file runs the feature loop exactly as before. The one exception is `decisions` (the decision review
+// at the plan stop), which is on unless the file sets it to false. Unknown keys are refused: a typo
+// would otherwise turn a capability off without a word.
 //
 //   { "version": 1,
 //     "capabilities": { "quality": false, ... },
@@ -155,8 +156,10 @@ export function scopeFiles(repo, scope, base) {
 // ── Config ──────────────────────────────────────────────────────────────────
 
 export const CONFIG_REL = path.join('.masterdevs', 'harness.json')
-// One flag per optional capability, named for what it adds. All off by default.
+// One flag per optional capability, named for what it adds. All off by default, except those in ON_BY_DEFAULT.
 export const CAPABILITIES = ['quality', 'patterns', 'fitness', 'decisions', 'structure', 'conformance', 'maintenance']
+// The decision review only adds a list of choices to the plan stop that already exists, so it is on everywhere.
+export const ON_BY_DEFAULT = ['decisions']
 const ALWAYS_PROTECTED = ['.masterdevs/**']
 const CONFIG_KEYS = new Set(['version', 'capabilities', 'protected'])
 
@@ -177,12 +180,12 @@ export function validateConfig(raw) {
   }
   return {
     version: 1,
-    capabilities: Object.fromEntries(CAPABILITIES.map((c) => [c, caps[c] === true])),
+    capabilities: Object.fromEntries(CAPABILITIES.map((c) => [c, caps[c] ?? ON_BY_DEFAULT.includes(c)])),
     protected: [...new Set([...ALWAYS_PROTECTED, ...prot])],
   }
 }
 
-// Absent file = every capability off. That is the default, not an error.
+// Absent file = every capability at its default (only ON_BY_DEFAULT on). That is the default, not an error.
 export function loadConfig(repo) {
   const file = path.join(repo, CONFIG_REL)
   if (!fs.existsSync(file)) return validateConfig({})

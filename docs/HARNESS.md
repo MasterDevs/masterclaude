@@ -2,7 +2,8 @@
 
 The feature loop can do more than build a feature: check quality on its own, enforce approved
 patterns, run architecture checks, and so on. Each of these is **off** until a repository turns it on.
-A repository with no configuration runs the loop exactly as before.
+A repository with no configuration runs the loop exactly as before. The one exception is the decision
+review, which is **on** unless a repository sets `"decisions": false`.
 
 This note describes the base every such capability builds on, and lists each capability with the one
 place it connects to the loop.
@@ -126,7 +127,8 @@ One file per pattern, `.masterdevs/patterns/<id>.json`, committed with the code 
 ## Decision review
 
 The Architect writes `decisions` in `plan.json`; `scripts/decisions.mjs` keeps their review state in
-`decisions.json` beside it. There is no new stop: the review is the plan stop. The page says first
+`decisions.json` beside it. It is on by default; `"decisions": false` in `.masterdevs/harness.json`
+turns it off. There is no new stop: the review is the plan stop. The page says first
 what to do and whether anything blocks the build, then lists each question with its recommended answer,
 an Approve button and a Change button; reasons, options and diagrams fold under each question.
 
@@ -291,7 +293,8 @@ as they stand (`files`) and, for a task, on one deficiency only (`focus`).
 
 ## Adding a capability
 
-1. Add its flag to `CAPABILITIES` and keep the default `false`.
+1. Add its flag to `CAPABILITIES` and keep the default `false`. Put it in `ON_BY_DEFAULT` only when it
+   adds no new stop and no new cost a repository must agree to, as the decision review does.
 2. Add any new record shape to `CONTRACTS`. Do not change an existing field.
 3. Connect it at **one** point in the loop, and do nothing when the flag is off.
 4. Add a scenario that proves the loop is unchanged with the flag off, and a mutation that proves the

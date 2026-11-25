@@ -169,12 +169,16 @@ function scenario(name, fn) {
 }
 
 try {
-  scenario('with no harness.json every capability is off and only .masterdevs/** is protected', () => {
+  scenario('with no harness.json only the decision review is on and only .masterdevs/** is protected', () => {
     const repo = newRepo()
     const r = run(repo, 'config')
     assert.equal(r.status, 0)
-    assert.ok(Object.values(r.json.capabilities).every((v) => v === false))
+    for (const [c, v] of Object.entries(r.json.capabilities)) assert.equal(v, c === 'decisions', c)
     assert.deepEqual(r.json.protected, ['.masterdevs/**'])
+    const off = run(newRepo({ '.masterdevs/harness.json': '{ "capabilities": { "decisions": false } }' }), 'config')
+    assert.equal(off.status, 0)
+    assert.equal(off.json.capabilities.decisions, false)
+    assert.equal(validateConfig({ capabilities: { quality: true } }).capabilities.decisions, true)
   })
 
   scenario('the config refuses unknown keys and capabilities, and keeps .masterdevs/** protected', () => {
