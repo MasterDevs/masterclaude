@@ -27,8 +27,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { pathToFileURL } from 'node:url'
-import { UsageError, git, zsplit, globMatch, loadConfig, treeFingerprint, validate } from './harness.mjs'
+import { UsageError, git, zsplit, globMatch, loadConfig, treeFingerprint, validate, startedDirectly } from './harness.mjs'
 import { loadPatterns } from './patterns.mjs'
 
 export const CONFIG_REL = path.join('.masterdevs', 'maintenance.json')
@@ -640,7 +639,7 @@ export async function main(argv) {
   }
 }
 
-const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href
+const invokedDirectly = startedDirectly(import.meta.url)
 if (invokedDirectly) {
   try {
     const { code, out } = await main(process.argv.slice(2))

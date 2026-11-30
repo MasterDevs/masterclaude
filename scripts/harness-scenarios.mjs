@@ -181,6 +181,28 @@ try {
     assert.equal(validateConfig({ capabilities: { quality: true } }).capabilities.decisions, true)
   })
 
+  scenario('every command runs when started through a symlinked plugin folder, as the installed plugin is', () => {
+    const link = path.join(scratch, 'linked-plugin')
+    fs.symlinkSync(path.join(ROOT, 'plugins/masterdevs'), link)
+    const repo = newRepo()
+    const viaLink = (name) => path.join(link, 'scripts', `${name}.mjs`)
+    const cfg = runScript(viaLink('harness'), repo, 'config')
+    assert.equal(cfg.status, 0)
+    assert.equal(cfg.json.capabilities.decisions, true, 'the config printed nothing through the symlink')
+    for (const name of ['harness', 'decisions', 'fitness', 'patterns', 'structure', 'conformance', 'maintenance', 'hygiene']) {
+      const r = runScript(viaLink(name), repo, 'no-such-command')
+      assert.equal(r.status, 2, `${name}.mjs exited ${r.status} through the symlink`)
+      assert.match(r.stderr, new RegExp(`^${name}: `), `${name}.mjs said nothing through the symlink`)
+    }
+  })
+
+  scenario('both feature skills stop when the config prints nothing, instead of running with no capabilities', () => {
+    for (const doc of ['plugins/masterdevs/skills/feature/SKILL.md', 'plugins/masterdevs-codex/skills/masterdevs-feature/references/feature-loop.md']) {
+      const text = fs.readFileSync(path.join(ROOT, doc), 'utf8')
+      assert.match(text, /No JSON at all means the command did not run: say so and stop\. Never go on with an empty or guessed `capabilities` object\./, doc)
+    }
+  })
+
   scenario('the config refuses unknown keys and capabilities, and keeps .masterdevs/** protected', () => {
     assert.throws(() => validateConfig({ capabilitys: {} }), /unknown key "capabilitys"/)
     assert.throws(() => validateConfig({ capabilities: { qualty: true } }), /unknown key "qualty"/)

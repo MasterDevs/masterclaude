@@ -73,7 +73,7 @@ Then read which optional capabilities this repository turned on:
 node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs config
 ```
 
-Keep the `capabilities` object it prints and pass it, with `pluginRoot`, in **every** workflow call below. Exit code 2 means `.masterdevs/harness.json` is broken: show its one-line message and stop.
+Keep the `capabilities` object it prints and pass it, with `pluginRoot`, in **every** workflow call below. Exit code 2 means `.masterdevs/harness.json` is broken: show its one-line message and stop. No JSON at all means the command did not run: say so and stop. Never go on with an empty or guessed `capabilities` object.
 
 **Report warnings to the user and let them decide.** Do not fix anything yourself — rebuilding a test database or stashing someone's work can break another session that's mid-run. Show each warning with its suggested action in one line and ask whether to proceed or settle it first. If everything passes, say so in one line and move on.
 

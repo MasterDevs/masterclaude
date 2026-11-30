@@ -19,7 +19,7 @@ node "$PLUGIN_ROOT/scripts/playbook.mjs" --playbook-dir "<playbookDir>" --status
 node "$PLUGIN_ROOT/scripts/harness.mjs" config
 ```
 
-If the first lists proposed candidates, say so in one line (`3 lessons wait for your yes in $masterdevs-playbook`); never promote them here. Keep the `capabilities` from the second for the whole run; exit code 2 means `.masterdevs/harness.json` is broken: show its message and stop.
+If the first lists proposed candidates, say so in one line (`3 lessons wait for your yes in $masterdevs-playbook`); never promote them here. Keep the `capabilities` from the second for the whole run; exit code 2 means `.masterdevs/harness.json` is broken: show its message and stop. No JSON at all means the command did not run: say so and stop. Never go on with an empty or guessed `capabilities` object.
 
 For a continuation, execute `codex-state.mjs latest --status awaiting-approval,running,needs-attention --json`, read its `requirementsPath`, `planPath`, and `run.json`, and resume that run. Do not silently resume a completed run.
 

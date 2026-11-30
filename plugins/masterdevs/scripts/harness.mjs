@@ -37,6 +37,13 @@ import { fileURLToPath } from 'node:url'
 // A usage or config mistake: one plain line on stderr and exit 2, never a stack trace.
 export class UsageError extends Error {}
 
+// True when node ran this file itself, false when another script imported it. Both sides are real
+// paths: the plugin often runs through a symlinked folder, and a plain comparison then never matches,
+// so the command would print nothing and exit 0.
+export function startedDirectly(metaUrl) {
+  try { return !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(metaUrl)) } catch { return false }
+}
+
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 // ── Git ─────────────────────────────────────────────────────────────────────
@@ -674,7 +681,7 @@ function run(opts) {
   }
 }
 
-const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
+const invokedDirectly = startedDirectly(import.meta.url)
 if (invokedDirectly) {
   try {
     const { code, out } = run(parseArgs(process.argv.slice(2)))

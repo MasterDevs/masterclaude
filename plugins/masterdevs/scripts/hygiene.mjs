@@ -37,8 +37,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { UsageError, git, globMatch, resolveBase, runCommand, scopeFiles, shellQuote } from './harness.mjs'
+import { UsageError, git, globMatch, resolveBase, runCommand, scopeFiles, shellQuote, startedDirectly } from './harness.mjs'
 
 const DEFAULTS = { complexity: 10, functionLines: 60, lineLength: 120 }
 const KINDS = ['lint', 'format', 'types', 'complexity', 'other']
@@ -809,9 +808,7 @@ async function main() {
   return needsAttention ? 1 : 0
 }
 
-const invokedDirectly = (() => {
-  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)) } catch { return false }
-})()
+const invokedDirectly = startedDirectly(import.meta.url)
 
 if (invokedDirectly) {
   main().then((code) => { process.exitCode = code }, (e) => {

@@ -27,9 +27,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { UsageError, git, revOf, treeFingerprint, changesBetween, runCommand, planFiles, globMatch,
-  loadConfig, validate, shellQuote, checkpointTree } from './harness.mjs'
+  loadConfig, validate, shellQuote, checkpointTree, startedDirectly } from './harness.mjs'
 import { arr, txt, esc, tag, list, diagramHtml, pageHtml, sendBar } from './page.mjs'
 
 export const EXTRACTORS_REL = path.join('.masterdevs', 'extractors')
@@ -595,7 +594,7 @@ export async function main(argv) {
   }
 }
 
-const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href
+const invokedDirectly = startedDirectly(import.meta.url)
 if (invokedDirectly) {
   try {
     const { code, out } = await main(process.argv.slice(2))

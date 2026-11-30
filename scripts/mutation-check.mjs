@@ -612,6 +612,13 @@ const INSTALL_DOC_MUTATIONS = [
 // The Playbook script decides what every later agent loads. A bug recorded after a run may stage a
 // lesson, and only stage it: these prove the suite notices when that line moves.
 const HARNESS_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/harness.mjs')
+// A config that printed nothing once sent every run on with no capabilities, so the decision review
+// never appeared. Both feature skills must stop instead.
+const CONFIG_STOP_MUTATIONS = [
+  ['the feature loop goes on when the config prints nothing',
+    ' No JSON at all means the command did not run: say so and stop. Never go on with an empty or guessed `capabilities` object.', ''],
+]
+
 const HARNESS_MUTATIONS = [
   ['no checks at all reads as passed',
     "if (!list.length) return { outcome: 'unavailable'", "if (false) return { outcome: 'unavailable'"],
@@ -621,6 +628,9 @@ const HARNESS_MUTATIONS = [
     "'not-proven': 'needs-attention',", "'not-proven': 'completed',"],
   ['a completed or cancelled run starts again',
     "if (prev && FINAL.has(prev.status) && status !== prev.status)", "if (false)"],
+  ['a command started through a symlinked plugin folder does nothing',
+    "fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(metaUrl))",
+    "fileURLToPath(metaUrl) === path.resolve(process.argv[1])"],
   ['the decision review is no longer on by default',
     "export const ON_BY_DEFAULT = ['decisions']", "export const ON_BY_DEFAULT = []"],
   ['an explicit false no longer turns a default capability off',
@@ -902,6 +912,9 @@ const TARGETS = [
   { name: 'feature-loop', src: LOOP_SRC, suite: 'scripts/loop-scenarios.mjs', mutations: MUTATIONS },
   { name: 'playbook', src: PLAYBOOK_SRC, suite: 'scripts/playbook-scenarios.mjs', mutations: PLAYBOOK_MUTATIONS },
   { name: 'harness', src: HARNESS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: HARNESS_MUTATIONS },
+  { name: 'feature-skill-config', src: path.join(ROOT, 'plugins/masterdevs/skills/feature/SKILL.md'),
+    suite: 'scripts/harness-scenarios.mjs', mutations: CONFIG_STOP_MUTATIONS },
+  { name: 'codex-loop-config', src: LOOP_DOC, suite: 'scripts/harness-scenarios.mjs', mutations: CONFIG_STOP_MUTATIONS },
   { name: 'patterns', src: PATTERNS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: PATTERNS_MUTATIONS },
   { name: 'fitness', src: FITNESS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: FITNESS_MUTATIONS },
   { name: 'decisions', src: DECISIONS_SRC, suite: 'scripts/harness-scenarios.mjs', mutations: DECISIONS_MUTATIONS },

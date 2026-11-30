@@ -39,7 +39,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { UsageError, changedSince, git, globMatch, overallOutcome, runCommand, validate, zsplit } from './harness.mjs'
+import { UsageError, changedSince, git, globMatch, overallOutcome, runCommand, startedDirectly, validate, zsplit } from './harness.mjs'
 import { loadPatterns } from './patterns.mjs'
 
 export const RULES_REL = path.join('.masterdevs', 'rules')
@@ -286,7 +286,7 @@ async function main(opts) {
   }
 }
 
-const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
+const invokedDirectly = startedDirectly(import.meta.url)
 if (invokedDirectly) {
   try {
     const { code, out } = await main(parseArgs(process.argv.slice(2)))

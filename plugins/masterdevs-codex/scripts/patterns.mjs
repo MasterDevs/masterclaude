@@ -26,8 +26,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { UsageError, git, globMatch, validate, PATTERN_STATUSES } from './harness.mjs'
+import { UsageError, git, globMatch, validate, PATTERN_STATUSES, startedDirectly } from './harness.mjs'
 
 export const PATTERNS_REL = path.join('.masterdevs', 'patterns')
 const EXCEPTIONS_FILE = 'exceptions.json'
@@ -309,7 +308,7 @@ function run(opts) {
   }
 }
 
-const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
+const invokedDirectly = startedDirectly(import.meta.url)
 if (invokedDirectly) {
   try {
     const { code, out, text } = run(parseArgs(process.argv.slice(2)))
