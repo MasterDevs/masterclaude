@@ -700,6 +700,43 @@ try {
     for (const f of ['openOf', 'approveRest', 'payloadOf']) assert.ok(html.includes(String(decisionsPage[f])), `the page runs ${f}`)
   })
 
+  scenario('review pages: one button switches light and dark, keeps the choice, and follows the host', () => {
+    const html = sharedPage.pageHtml({ title: 'Review', body: '', data: {}, client: '' })
+    assert.equal((html.match(/id="theme"/g) || []).length, 1, 'every review page has one theme button')
+    const src = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes('review-theme'))
+    assert.ok(src, 'the page carries the theme script')
+    // A small stand-in for the browser: only what the script touches.
+    const boot = ({ osDark = false, kept = null } = {}) => {
+      const attrs = {}, store = kept ? { 'review-theme': kept } : {}, watchers = [], clicks = []
+      const root = { getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; watchers.forEach((f) => f()) } }
+      const button = { textContent: '', state: {}, setAttribute(k, v) { this.state[k] = v }, addEventListener: (e, f) => clicks.push(f) }
+      const win = { document: { documentElement: root, getElementById: () => button },
+        matchMedia: () => ({ matches: osDark, addEventListener() {} }),
+        localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v } },
+        MutationObserver: function (f) { this.observe = () => watchers.push(f) } }
+      new Function(...Object.keys(win), 'window', src)(...Object.values(win), win)
+      return { root, attrs, store, button, click: () => clicks.forEach((f) => f()) }
+    }
+    const light = boot()
+    assert.equal(light.button.textContent, 'Dark mode', 'a light page offers dark mode')
+    assert.equal(light.button.state['aria-pressed'], 'false')
+    light.click()
+    assert.equal(light.attrs['data-theme'], 'dark')
+    assert.equal(light.store['review-theme'], 'dark', 'the choice is kept in this browser')
+    assert.equal(light.button.textContent, 'Light mode')
+    light.click()
+    assert.equal(light.attrs['data-theme'], 'light', 'a second press goes back')
+    assert.equal(boot({ osDark: true }).button.textContent, 'Light mode', 'a dark system setting starts dark')
+    const kept = boot({ kept: 'dark' })
+    assert.equal(kept.attrs['data-theme'], 'dark', 'a kept choice applies when the page opens')
+    assert.equal(kept.button.textContent, 'Light mode')
+    const hosted = boot()
+    hosted.root.setAttribute('data-theme', 'dark')
+    assert.equal(hosted.button.textContent, 'Light mode', 'the label follows a theme the host sets')
+    sharedPage.pageHtml({ title: 'Review', body: '', data: {}, client: '' }, { standalone: true })
+      .includes('window.drawDiagrams = function') || assert.fail('a standalone page draws its diagrams again in the new colors')
+  })
+
   scenario('decisions: approvals unblock the build, a draft or a comment approves nothing, and the build gets the choices', () => {
     const dir = decisionRun()
     decide(dir, 'sync')

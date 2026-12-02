@@ -765,6 +765,12 @@ const DECISIONS_PAGE_MUTATIONS = [
 // The page shell the decision and structural review pages share.
 const PAGE_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/page.mjs')
 const PAGE_MUTATIONS = [
+  ['a review page has no theme button', '<nav class="tools"><button type="button" id="theme" class="btn" aria-pressed="false">Dark mode</button></nav>\n', ''],
+  ['the theme button does not change the theme', "var t = now() === 'dark' ? 'light' : 'dark'", "var t = now()"],
+  ['the theme choice is not kept', "try { localStorage.setItem('review-theme', t) } catch (e) {}", ""],
+  ['a kept theme is not applied when the page opens', "if (kept === 'dark' || kept === 'light') root.setAttribute('data-theme', kept)", ""],
+  ['the theme label does not follow the host', "new MutationObserver(function () { label();", "new MutationObserver(function () {"],
+  ['a standalone page keeps old diagram colors after a theme change', "window.drawDiagrams = function ()", "window.drawn = function ()"],
   ["agent text can close the data script", "export const jsonForScript = (v) => JSON.stringify(v).replace(", "export const jsonForScript = (v) => JSON.stringify(v); const unescaped = (v) => v.replace("],
   ["an inferred part is not labelled in the diagram", "n && n.inferred ? ' inferred' : ''", "''"],
   ["a standalone page does not load the diagram renderer", "if (!standalone) return page", "return page"],

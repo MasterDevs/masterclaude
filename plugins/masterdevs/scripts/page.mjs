@@ -109,16 +109,59 @@ export function pageHtml({ title, css = '', body, data, client }, { standalone =
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>${CSS}${css}</style>
 <main class="page">
+<nav class="tools"><button type="button" id="theme" class="btn" aria-pressed="false">Dark mode</button></nav>
 ${body}
 <textarea id="copied" readonly hidden></textarea>
 </main>
 <script id="data" type="application/json">${jsonForScript(data)}</script>
 <script>${SEND_CLIENT}</script>
+<script>${THEME_CLIENT}</script>
 <script>${client}</script>`
   if (!standalone) return page
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `</head><body>${page}<script src="${MERMAID}"></script><script>try { mermaid.initialize({ startOnLoad: true, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' }) } catch (e) {}</script></body></html>`
+    `</head><body>${page}<script src="${MERMAID}"></script><script>${DRAW_CLIENT}</script></body></html>`
 }
+
+// The theme button. The page follows the viewer's setting until the button is pressed; then the choice
+// is kept in this browser only. A host that sets data-theme itself (a Claude artifact) still wins on
+// its next change, and the label follows it.
+const THEME_CLIENT = `(function () {
+  var root = document.documentElement, b = document.getElementById('theme'), dark = matchMedia('(prefers-color-scheme: dark)')
+  function now() { return root.getAttribute('data-theme') || (dark.matches ? 'dark' : 'light') }
+  function label() { var d = now() === 'dark'; b.textContent = d ? 'Light mode' : 'Dark mode'; b.setAttribute('aria-pressed', String(d)) }
+  try { var kept = localStorage.getItem('review-theme'); if (kept === 'dark' || kept === 'light') root.setAttribute('data-theme', kept) } catch (e) {}
+  b.addEventListener('click', function () {
+    var t = now() === 'dark' ? 'light' : 'dark'
+    root.setAttribute('data-theme', t)
+    try { localStorage.setItem('review-theme', t) } catch (e) {}
+  })
+  new MutationObserver(function () { label(); if (window.drawDiagrams) window.drawDiagrams() }).observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+  dark.addEventListener('change', function () { label(); if (window.drawDiagrams) window.drawDiagrams() })
+  label()
+})()`
+
+// A standalone page draws its own diagrams. Each is drawn off-page under a name of its own and kept per
+// theme, so a theme change swaps in the drawing for the new colors. Redrawing in place reused the first
+// drawing's element names and mixed diagrams together.
+const DRAW_CLIENT = `(function () {
+  var pres = [].slice.call(document.querySelectorAll('pre.mermaid')), kept = { light: [], dark: [] }, seq = 0
+  pres.forEach(function (p) { p.setAttribute('data-src', p.textContent) })
+  var busy = Promise.resolve()
+  window.drawDiagrams = function () {
+    busy = busy.then(function () {
+      var t = document.documentElement.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      mermaid.initialize({ startOnLoad: false, theme: t === 'dark' ? 'dark' : 'default' })
+      return pres.reduce(function (chain, p, i) {
+        return chain.then(function () {
+          if (kept[t][i]) { p.innerHTML = kept[t][i]; return }
+          return mermaid.render('diagram-' + (seq++), p.getAttribute('data-src'))
+            .then(function (r) { kept[t][i] = r.svg; p.innerHTML = r.svg }, function () {})
+        })
+      }, Promise.resolve())
+    }).catch(function () {})
+  }
+  window.drawDiagrams()
+})()`
 
 // The footer every review page ends with: a status line, then its buttons.
 export const sendBar = (lead, buttons) => `<footer class="send">${lead}<span id="say" role="status"></span>${buttons}</footer>`
@@ -157,6 +200,7 @@ dt { color: var(--muted); } dd { margin: 0; min-width: 0; } @media (max-width: 5
 .lbl { display: grid; gap: 4px; font-weight: 600; } select, textarea, input[type=search] { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; width: 100%; }
 [hidden] { display: none !important; }
 .btn { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); cursor: pointer; }
+.tools { display: flex; justify-content: flex-end; margin-bottom: -12px; }
 .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .send { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
 #say { flex: 1 1 200px; } #say.ok { color: var(--ok); } #say.bad { color: var(--bad); }
