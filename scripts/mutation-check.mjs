@@ -160,6 +160,10 @@ const MUTATIONS = [
   ['let the loader copy the whole plan back out through a model',
     'properties: { research: RESEARCH_SCHEMA, plan: PLAN_MANIFEST_SCHEMA } } }',
     'properties: { research: RESEARCH_SCHEMA, plan: PLAN_SCHEMA } } }'],
+  ['count the review detail of the decisions against the plan size budget',
+    'const planChars = JSON.stringify({ ...plan, decisions: undefined }).length', 'const planChars = JSON.stringify(plan).length'],
+  ['stop telling the Architect that the decisions do not count toward the size',
+    "not counting ` +\n  `\\`decisions\\`, which is written for the person and never cut to fit: one spec line ` +", "` +\n  `one spec line ` +"],
   ['stop reporting an oversized plan at the gate',
     'over: planChars > PLAN_CHAR_BUDGET }', 'over: false }'],
   ['always pay for the artifact-copy agent',
@@ -615,6 +619,8 @@ const HARNESS_SRC = path.join(ROOT, 'plugins/masterdevs/scripts/harness.mjs')
 // A config that printed nothing once sent every run on with no capabilities, so the decision review
 // never appeared. Both feature skills must stop instead.
 const CONFIG_STOP_MUTATIONS = [
+  ['the review page is skipped when only recommended decisions are open',
+    'has no `required` and no `recommended` decision', 'has no `required` decision'],
   ['the feature loop goes on when the config prints nothing',
     ' No JSON at all means the command did not run: say so and stop. Never go on with an empty or guessed `capabilities` object.', ''],
 ]

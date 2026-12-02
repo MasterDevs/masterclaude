@@ -133,7 +133,7 @@ Read `RUN_DIR/plan.json` (and `RUN_DIR/requirements.json` for context), then rea
 node ${CLAUDE_PLUGIN_ROOT}/scripts/decisions.mjs sync --run-dir "<RUN_DIR>"
 ```
 
-It keeps earlier answers that still hold and prints `{decisions, byClass, states, blocking, contradictions, reviewMinutes}`. When `blocking` and `contradictions` are both empty, nothing needs a person: give the counts in one line and continue with the preview below. Otherwise:
+It keeps earlier answers that still hold and prints `{decisions, byClass, states, blocking, contradictions, reviewMinutes}`. When `byClass` has no `required` and no `recommended` decision and `contradictions` is empty, every decision is settled or for information: give the counts in one line and continue with the preview below. Otherwise, even when nothing blocks the build:
 
 1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/decisions.mjs page --run-dir "<RUN_DIR>"` writes `RUN_DIR/decisions.html`. Publish it with the Artifact tool with `capabilities: {db: {}}`, and publish the same file path again after each revision so the link stays the same. In chat, give one line: how many decisions need the user, the link, and "approve or change each question, press Send answers, then tell me sent".
 2. When the user says sent, read the `responses/latest` document of that artifact with `ArtifactData`, save it as `RUN_DIR/answers.json`, and run `decisions.mjs answer --run-dir "<RUN_DIR>" --file "<RUN_DIR>/answers.json" --by "<the user>"`.

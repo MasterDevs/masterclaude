@@ -808,6 +808,19 @@ const scenarios = [
     ],
   },
   {
+    name: 'the decisions are not counted against the plan size budget',
+    args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
+    responder: (l) => (l === 'research' ? RESEARCH
+      : l === 'plan' ? { ...PLAN, decisions: [{ id: 'D1', class: 'recommended', question: 'q', why: 'x'.repeat(60000), existing: 'e',
+          options: [{ id: 'A', summary: 'a' }, { id: 'B', summary: 'b' }], recommended: 'A', evidence: [] }] }
+      : l === 'check-criteria' ? critOk : l.startsWith('verify-plan') ? claimsOk : null),
+    expect: ({ result, prompts }) => [
+      [result.planSize && result.planSize.over === false && result.planSize.chars < 48000,
+        `a plan whose size is all review detail is not over budget, got ${JSON.stringify(result.planSize)}`],
+      [/not counting `decisions`/.test(prompts['plan']), 'the Architect is told the decisions do not count'],
+    ],
+  },
+  {
     name: 'a plan inside the budget is not flagged',
     args: { brief: 'b', playbookDir: '/pb', runDir: '/run' },
     responder: (l) => (l === 'research' ? RESEARCH : l === 'plan' ? PLAN : l === 'check-criteria' ? critOk

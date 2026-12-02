@@ -196,6 +196,14 @@ try {
     }
   })
 
+  scenario('both feature skills show the review page for any required or recommended decision, not only a blocking one', () => {
+    for (const doc of ['plugins/masterdevs/skills/feature/SKILL.md', 'plugins/masterdevs-codex/skills/masterdevs-feature/references/feature-loop.md']) {
+      const text = fs.readFileSync(path.join(ROOT, doc), 'utf8')
+      assert.match(text, /`byClass` has no `required` and no `recommended` decision and `contradictions` is empty/, doc)
+      assert.match(text, /Otherwise, even when nothing blocks the build/, doc)
+    }
+  })
+
   scenario('both feature skills stop when the config prints nothing, instead of running with no capabilities', () => {
     for (const doc of ['plugins/masterdevs/skills/feature/SKILL.md', 'plugins/masterdevs-codex/skills/masterdevs-feature/references/feature-loop.md']) {
       const text = fs.readFileSync(path.join(ROOT, doc), 'utf8')

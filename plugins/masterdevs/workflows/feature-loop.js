@@ -79,6 +79,8 @@ const reqPath = runDir ? `${runDir}/requirements.json` : null
 const planFilePath = runDir ? `${runDir}/plan.json` : null
 // Measured over 93 real plans: the JSON was 32K characters at the median and 46K at the 90th
 // percentile. Every build agent reads the plan again, so a plan past this size is reported at the gate.
+// `decisions` is left out of the count: it is the person's review record, written to be read on the
+// review page, and the build agents get each decision as one line (`decisionLines`) instead.
 const PLAN_CHAR_BUDGET = 48000
 
 // Verification is the most expensive phase in the system — 22% of an average run's tokens, more than
@@ -902,7 +904,8 @@ const PLAN_SHAPE_RULE =
 
 const PLAN_SIZE_RULE =
   `Size. Every agent that builds from this plan reads all of it, and the time this step takes follows the ` +
-  `amount you write. Keep the whole plan under about ${PLAN_CHAR_BUDGET} characters of JSON: one spec line ` +
+  `amount you write. Keep the whole plan under about ${PLAN_CHAR_BUDGET} characters of JSON, not counting ` +
+  `\`decisions\`, which is written for the person and never cut to fit: one spec line ` +
   `per design decision, no restated requirements, no instruction repeated across steps. If the work cannot ` +
   `be specified in that space, say so in \`summary\` rather than cutting a step short.`
 
@@ -1200,7 +1203,7 @@ if (startFrom === 'quality') {
     plan = revised
   }
 
-  const planChars = JSON.stringify(plan).length
+  const planChars = JSON.stringify({ ...plan, decisions: undefined }).length
   if (planChars > PLAN_CHAR_BUDGET) log(`plan is ${planChars} characters, over the ${PLAN_CHAR_BUDGET} budget — reported at the gate`)
 
   // Fallback only (see `persist` in the args note): one cheap agent copies both results to disk.
