@@ -46,13 +46,21 @@ codex plugin add masterdevs@masterclaude-codex
 
 ## Tests
 
-Four suites are local and model-free. **Run all four before opening a PR.**
+Nine suites are local and model-free. **Run all of them before opening a PR.**
 
 ```bash
 node scripts/loop-scenarios.mjs      # control flow; -v prints agent sequences
 node scripts/mutation-check.mjs      # proves the scenarios actually catch things
 node scripts/codex-state-scenarios.mjs # Codex state and shared-asset parity
 node scripts/gold-checks.mjs         # the gold lane: scope precedence, validation, staleness, seed merge, scrub patterns
+node scripts/run-status-scenarios.mjs    # the status pane's model of a run
+node scripts/run-artifacts-scenarios.mjs # each agent's result saved once, from the run record
+node scripts/hygiene-scenarios.mjs       # the repository-tools runner and its test guard
+node scripts/playbook-scenarios.mjs      # promotion, and bugs recorded after a run
+node scripts/harness-scenarios.mjs       # capability flags, record shapes, execution record, protected files, patterns, architecture rules, decision review
+node scripts/structure-scenarios.mjs     # structural review: base and head extraction, renames, risk, units, diagrams, the page
+node scripts/conformance-scenarios.mjs   # design conformance: requirements, rule checks, unexpected changes, the outcome, staleness
+node scripts/maintenance-scenarios.mjs   # maintenance: scans, the inventory, the next task and its limits, readiness, health
 ```
 
 `loop-scenarios.mjs` runs the **real** `feature-loop.js` against a stubbed agent layer, so every branch

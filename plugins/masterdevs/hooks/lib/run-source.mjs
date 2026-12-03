@@ -87,7 +87,14 @@ export function slim(d) {
 // masterdevs feature loop (the Workflow tool's own result says so). Without that — the pane loaded
 // after the launch — a run counts as masterdevs only when its first agent is one the loop starts
 // with, and the record says it was inferred.
-const FIRST_LABELS = new Set(['refine', 'load-approved', 'roster', 'implement:1'])
+// ('refine' is the name the first step had before it was named Research: an older run starts with it.)
+const FIRST_LABELS = new Set(['research', 'refine', 'load-approved', 'roster', 'implement:1',
+  // A run that resumes at the plan, and a build that first prepares its live check.
+  'load-requirements', 'prepare-live-check'])
+// A run that resumes at the plan starts with `plan`, a label any workflow might use — so it counts
+// only together with the criteria check the loop always starts beside it.
+const startsLikeTheLoop = (list) => list.length > 0 && (FIRST_LABELS.has(list[0].label) ||
+  (list[0].label === 'plan' && list[1]?.label === 'check-criteria'))
 const RUN_DIR = /^wf_[A-Za-z0-9-]{1,64}$/
 
 // `resumedAfter`: the time of the run's earlier final record, when this journal continues a run that
@@ -118,7 +125,7 @@ export function journalRecord(runId, text, files, { known = false, resumedAfter 
   }
   const list = [...agents.values()]
   const inferred = !known
-  if (inferred && !(list.length && FIRST_LABELS.has(list[0].label))) return null
+  if (inferred && !startsLikeTheLoop(list)) return null
   const mtime = (name) => files.get(name)?.mtimeMs || null
   for (const a of list) {
     a.startedAt = mtime(`agent-${a.agentId}.meta.json`) || undefined

@@ -55,8 +55,9 @@ function recordInBackground(...args) {
   })
 }
 
+// macOS Finder writes .DS_Store into any folder it opens; git ignores it, and so does this comparison.
 function filesUnder(root) {
-  return fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
+  return fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.name !== '.DS_Store').flatMap((entry) => {
     const child = path.join(root, entry.name)
     return entry.isDirectory() ? filesUnder(child) : [child]
   })
@@ -120,10 +121,13 @@ try {
     // Host-specific by nature, so byte-identity is the wrong check for them.
     //   codex-state.mjs  — the Codex run store; Claude keeps that state in feature-loop.js.
     //   run-status.mjs   — reads the Claude adapter's run store, which Codex does not have.
+    //   run-artifacts.mjs — copies agent results out of that same store; the Codex parent holds
+    //                      each result itself and writes it directly.
     //   upstream-submit.md — resolves paths through codex-state.mjs and names `$`-invoked skills.
     const hostOwned = new Set([
       path.join('scripts', 'codex-state.mjs'),
       path.join('scripts', 'run-status.mjs'),
+      path.join('scripts', 'run-artifacts.mjs'),
       path.join('references', 'upstream-submit.md'),
     ])
     const portable = (plugin) => ['scripts', 'references']
@@ -145,7 +149,7 @@ try {
     }
 
     const shared = [...portable('masterdevs'), ...sharedSeeds(claudeSeeds)]
-    assert.equal(shared.length, 23,
+    assert.equal(shared.length, 35,
       'the shared list changed size — confirm the new file belongs in it, then update this count')
     for (const relative of shared) {
       const claude = fs.readFileSync(path.join(ROOT, 'plugins/masterdevs', relative))
@@ -396,7 +400,9 @@ try {
     assert.equal(initialized.status, 'planning')
     assert.equal(initialized.phase, 'Interview')
     assert.ok(path.isAbsolute(initialized.runDir))
-    assert.equal(initialized.requirementsPath, path.join(initialized.runDir, 'requirements.md'))
+    assert.equal(initialized.requirementsPath, path.join(initialized.runDir, 'requirements.json'))
+    assert.equal(initialized.designPath, undefined)
+    assert.equal(initialized.planPath, path.join(initialized.runDir, 'plan.json'))
     assert.ok(fs.existsSync(path.join(initialized.runDir, 'run.json')))
     assert.equal(initialized.events.length, 1)
   })

@@ -42,15 +42,18 @@ surrounding code the human did *not* endorse. Never lift anything it warns you o
 Emit the plan matching this schema exactly (enforced by the workflow's structured-output contract):
 
 ```
-{ summary,                                     // one paragraph: the design approach
+{ summary,                                     // for a reviewer who did not write it: what changes, in what order, the main risk
   lenses[],                                    // drives reviewer focus + lesson preload
   claims: [{ claim, check, ifWrong }],         // facts about existing code your steps depend on
-  steps: [{ title, intent, files[], guidance[], reuse[], acceptance[] }] }
+  steps: [{ title, intent, files[], guidance[], reuse[], acceptance[],
+            tests: [{ name, protects }] }] }   // the tests the step adds, each with what it protects
 ```
 
 **One engineer builds every step in one pass**, in the order you emit them — so order for a single build sequence, not for parallel lanes, and don't split work that wants to be one edit.
 
-There is no plan file for the engineer to open: your `guidance` **is** the plan, delivered inline. Write it so an engineer on a cheaper model implements the step correctly from that text alone.
+Your result **is** the plan document: it is saved once, as returned, and both the user and the engineer read that one copy. Do not write a second, human-readable version anywhere. Write `guidance` so an engineer on a cheaper model implements the step correctly from that text alone.
+
+**The user reads `summary` first, and may read nothing else.** Write `summary` for someone who did not write the plan and has not opened the code: what will change, in what order, and the one risk worth their attention. No file or symbol names there.
 
 ### Rules for each field
 - **Pattern selection** (inside `guidance`): name the catalog pattern, whether it's authored new for the feature or migrated onto existing code, and the exact where (file/symbol), with a one-line why tied to the matched smell. Prefer the smallest pattern that removes the smell. The user's house favorites — **Factory, Strategy, Chain of Responsibility** — are common and worth checking for, but only when their trigger actually matches.
@@ -61,6 +64,12 @@ There is no plan file for the engineer to open: your `guidance` **is** the plan,
 - **Sensitivity:** if the work crosses auth, crypto/secrets, payments, PII, access control, or a trust boundary, say so explicitly in the step's `guidance` and its `acceptance` — the engineer and the reviewer both key off it.
 - **Lenses:** tag the plan with the review lenses this feature warrants (drives reviewer focus and which Lessons load).
 - **Acceptance:** concrete, verifiable criteria per step — how Verify and the reviewer know it's done.
+- **Tests** (`tests`): the tests each step adds, each with what it `protects` — a success criterion, or a risk you can name. A test with no reason you can state is one that gets written anyway and maintained forever: leave it out. Do not plan a test that restates the implementation, repeats another test, or cannot fail. An empty list is a valid answer for a step that adds none.
+- **The repository's conventions are not yours to change.** Plan new code in the naming, layout and structure the repository already uses, and inside every rule it enforces (linter, formatter, type checker, contribution rules). Where no rule exists, match the nearest existing code. This plugin has no house style of its own to bring.
+
+## When the user asks for changes
+
+At the plan gate the user may ask for changes. When your prompt carries them, read the version they reviewed from the file it names, apply **every** one, keep everything they did not ask to change, and return the complete revised plan. A change you cannot make is named in `summary` with the reason — never dropped, and never quietly reinterpreted.
 
 ## Claims — the facts your plan is betting on
 
@@ -85,11 +94,13 @@ What belongs here: call-site and usage counts, that a symbol you name exists wit
 
 What does not: restatements of the requirements, or of your own design intent. Only claims about existing code that could turn out false.
 
-**A claim you are unsure of is better listed than omitted** — listing it is how you find out. These are checked against the real code before the human sees your plan, and a refuted one comes straight back to you for revision. Blast-radius claims are especially worth stating: a count that comes back an order of magnitude high is exactly what the user needs at the approval gate.
+**A claim you are unsure of is better listed than omitted** — listing it is how you find out. These are checked against the real code before the human sees your plan, and a refuted one comes straight back to you.
+
+**When a claim is refuted, you are asked for a correction, not a new plan.** Return only the steps that depended on the false claim, each complete, with its number in the plan, and the claims those corrected steps now rest on. Every step you do not return stays as it is, and only your new claims are checked again. Set `rewrite` when the correction is not local — a step is added, removed or moved, or `summary` would no longer say what the plan does. You are then asked for the whole plan. Blast-radius claims are especially worth stating: a count that comes back an order of magnitude high is exactly what the user needs at the approval gate.
 
 ## Curation duty (staging, never direct writes)
 
-When you spot a recurring shape that isn't in a catalog — or existing code that clearly wants a pattern — stage it in `patterns/<domain>/candidates.md`. If the external reviewer memory (`~/.claude/agent-memory/eng-skills-pr-reviewer/`) exists, mine it for candidates too. **Never write to a promoted `catalog.md` directly** — promotion happens via recurrence ≥2 or human confirmation through `/masterdevs:playbook`. **Never write to the gold lane in any form** — no entry, no index, no staging file; a human captures those with `/masterdevs:gold` and you only read them.
+When you spot a recurring shape that isn't in a catalog — or existing code that clearly wants a pattern — stage it in `patterns/<domain>/candidates.md`. If the external reviewer memory (`~/.claude/agent-memory/eng-skills-pr-reviewer/`) exists, mine it for candidates too. **Never write to a promoted `catalog.md` directly** — only a person promotes, through `/masterdevs:playbook`; recurrence only proposes. **Never write to the gold lane in any form** — no entry, no index, no staging file; a human captures those with `/masterdevs:gold` and you only read them.
 
 **Read the candidates file before you write to it, and prefer bumping over appending.** Recurrence is what promotes a candidate into knowledge every future agent loads, so a second sighting recorded as a *new* entry is worse than useless — it makes both copies look like one-offs and the pattern never promotes. This has already happened at scale: 229 candidates accumulated with 229 distinct headings and almost none ever crossed the bar.
 

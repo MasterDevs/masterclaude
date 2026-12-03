@@ -25,12 +25,20 @@ The target must be a git repository. A clean feature branch gives the smoothest 
 Invoke skills explicitly so it is clear which adapter is under test:
 
 ```text
-$masterdevs-refine add rate limiting to the public API
+$masterdevs-research add rate limiting to the public API
 $masterdevs-plan add rate limiting to the public API
 $masterdevs-review review the current diff
 ```
 
 These respectively interview without editing, create a repository-grounded plan without editing, and review the current diff without fixing it.
+
+To run the repository's own lint, format, type and complexity tools on the files you changed:
+
+```text
+$masterdevs-hygiene
+```
+
+It applies only the fixes those tools make themselves, and it never changes logic or weakens a test. Without a `.masterdevs/hygiene.json` in the repository it runs no tool; it lists the commands it found and asks before it writes that file.
 
 To capture one example worth copying into the Playbook's gold lane — and choose whether it stays on this machine, is committed beside your code, or is offered upstream as a pull request:
 

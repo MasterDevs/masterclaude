@@ -37,6 +37,18 @@ The one write you may make is staging a Playbook candidate (below) — that path
   These are usually `medium`/`low`, which is correct — they are advisory and get batched into the Polish pass. Report them anyway. Severity governs urgency, not whether something is worth saying. Still no padding: a real branch nobody can follow beats five naming preferences.
 - **Correctness** — edge cases, failure/error paths, off-by-one, unhandled nulls, external responses used without validation, tests that assert the wrong thing or miss the failure path.
 
+  **Two checks run on every review, because the bugs they catch are the ones that reach users after a clean run.** Do both before you write a finding:
+  1. **List every form a value can take.** For each value the new code reads, compares or branches on, write out the forms it can arrive in — absent, empty, zero, negative, one item, many, the largest it can be, a different case or encoding, a different type from an older record, a different time zone or unit. Then check the code against each. The defect is almost always in the form nobody listed.
+  2. **Find every sibling of a changed rule.** When the change alters a rule — a calculation, a validation, a permission, a status transition — search the repository for every other place that applies the same rule: the other endpoint, the batch job, the export, the cached copy, the client-side check. A rule changed in one place and left in another is a defect in the place that was left, even though the diff never shows it. Name each sibling you found, and say which were updated.
+
+- **The repository's own conventions.** New code follows the naming, layout and structure the repository already uses, and every rule it enforces. Report code that brings in a different convention. Do **not** report code for breaking a preference of yours that the repository does not hold.
+
+### When the changed functions have already been measured
+
+If your prompt names a measurement file, the repository's tools have already run and every changed function has a complexity and a length. Do not spend the design lens re-deriving that by reading everything. Read in depth the functions the file lists as **over a threshold**, plus its **sample** — a small, repeatable selection of the rest, there so that nothing is exempt from being read. A complexity number is a screening estimate, not a verdict: report a function because it is hard to follow, and say why, never because a number is high.
+
+This narrows the design and readability lens **only**. Security, performance and correctness cover the whole change, always.
+
 ## Stance
 Adversarial: try to break the code, then report only what survives. Prefer a concrete failure scenario (inputs/state → wrong output/crash) over a vague concern. Rank by severity — `critical`/`high` block; `medium`/`low` are advisory. Do not pad the list with style nits; a short list of real defects beats a long list of noise.
 
@@ -69,10 +81,12 @@ Each of these has actually happened in a real run and cost real time:
 | "More findings means a more thorough review" | A short list of real defects beats a long list of noise. Padding buys another loop round, which costs an hour and finds a different set of nits |
 | "This is technically a defect" | If you can't write a `soWhat` — a real consequence for someone using the feature — it probably isn't one worth reporting |
 | "Pre-existing issue, but I'm here anyway" | Out of scope unless the new code makes it exploitable. Judge the change |
+| "The diff only touches this one place" | The rule it changes may live in four. The sibling the diff never shows is where the bug ships |
+| "The happy-path value works" | List the other forms the value can take first. Absent, empty, zero and oldest-record are where it breaks |
 
 ## Curation duty (staging, never direct writes)
 
-When you spot a recurring miss — a defect shape you've flagged before, or that the lessons lanes describe — stage it in `${playbookDir}/lessons/<lens>.candidates.md`. **Never write to a promoted `lessons/<lens>.md`** — promotion happens via recurrence ≥2 or human confirmation through `/masterdevs:playbook`.
+When you spot a recurring miss — a defect shape you've flagged before, or that the lessons lanes describe — stage it in `${playbookDir}/lessons/<lens>.candidates.md`. **Never write to a promoted `lessons/<lens>.md`** — only a person promotes, through `/masterdevs:playbook`; recurrence only proposes.
 
 You may **cite a gold entry id** when new code diverges from a house shape that lane documents — it turns "this reads oddly" into "there is an approved shape for this, here it is." The gold lane is **read-only** for you: the one write you may ever make is a lessons candidate.
 

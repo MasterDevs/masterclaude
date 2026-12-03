@@ -1,13 +1,15 @@
 ---
 name: feature
-description: "Run the full masterdevs feature loop on a brief: interview you until the intent is settled, plan it (stop for your approval), then build unattended — Implement → Refactor → Verify ∥ Review → Iterate → Polish — in a single worktree, stopping only for a dead end or a plan-conflict. Invoke as /masterdevs:feature <brief>. For one phase on its own, use /masterdevs:refine, /masterdevs:plan, or /masterdevs:review."
+description: "Run the full masterdevs feature loop on a brief: interview you until the intent is settled, plan it (stop for your approval), then build unattended — Implement → Refactor → Verify ∥ Review → Iterate → Polish — in a single worktree, stopping only for a dead end or a plan-conflict. Invoke as /masterdevs:feature <brief>. For one phase on its own, use /masterdevs:research, /masterdevs:plan, /masterdevs:review, or /masterdevs:hygiene."
 ---
 
 # /masterdevs:feature — orchestrated feature development
 
 You are running the masterdevs feature loop. The user's brief follows the command. Work through these steps in order. Report **outcome first** (per the user's communication rules), demoting mechanism to supporting detail.
 
-The engine is a single RPI-style loop in one worktree — **Refine → Plan → Implement → Refactor → (Verify ∥ Review) → Iterate**, closing with a **Polish** pass — where each phase runs in a fresh context seeded by the prior phase's terse artifact, so context stays small and cheap. Verify and Review run concurrently (both are read-only). The loop buys another round **only** for critical/high findings or a failed verification; medium/low findings are batched into the single closing Polish pass instead. It runs **autonomously**: it stops only when Refine has a blocking question, when Iterate surfaces a plan-conflict, or when it finishes.
+The engine is a single RPI-style loop in one worktree — **Research → Plan → Implement → Refactor → (Verify ∥ Review) → Iterate**, closing with a **Polish** pass — where each phase runs in a fresh context seeded by the prior phase's terse artifact, so context stays small and cheap. Verify and Review run concurrently (both are read-only). The loop buys another round **only** for critical/high findings or a failed verification; medium/low findings are batched into the single closing Polish pass instead. A repository that turns on `quality` in `.masterdevs/harness.json` gets an independent quality check with checked fix batches in place of Polish. It runs **autonomously**: it stops only when Research has a blocking question, when Iterate surfaces a plan-conflict, or when it finishes.
+
+The user decides on one thing after the interview: the **plan**, shown in the session. Each agent's result is saved once, and every later step reads that one copy — no agent writes a second, readable version.
 
 ## Step 0 — Resolve paths (do this first)
 
@@ -15,7 +17,7 @@ The engine is a single RPI-style loop in one worktree — **Refine → Plan → 
 - `DATA_DIR` = `${CLAUDE_PLUGIN_DATA}` if it resolves to a real absolute path; **otherwise fall back** to `~/.claude/plugins/data/masterdevs-masterclaude/` (the `<plugin>-<marketplace>` id; create it). All mutable state lives here — never write learned data under `PLUGIN_ROOT`.
 - `PLAYBOOK_DIR` = `$DATA_DIR/playbook`
 - `ROSTER_PATH` = `$PLAYBOOK_DIR/rosters/reviewers.json`
-- `RUN_DIR` = a **unique-per-run** scratch dir for this run's human-readable artifacts (requirements + plan), outside the user's repo so nothing needs gitignoring. Build it as `$DATA_DIR/runs/<repo-slug>/<run-id>/`, where `<repo-slug>` is the basename of the git toplevel (`git rev-parse --show-toplevel`, falling back to `$(pwd)`) and `<run-id>` is a fresh identifier you generate **now** — a timestamp plus a short random suffix (e.g. `20260724-143512-a3f9`), optionally prefixed with a short kebab slug of the brief. Create it.
+- `RUN_DIR` = a **unique-per-run** scratch dir for this run's documents (`requirements.json`, `plan.json`, `gate.json`, `changes.json`, `execution.json`), outside the user's repo so nothing needs gitignoring. Build it as `$DATA_DIR/runs/<repo-slug>/<run-id>/`, where `<repo-slug>` is the basename of the git toplevel (`git rev-parse --show-toplevel`, falling back to `$(pwd)`) and `<run-id>` is a fresh identifier you generate **now** — a timestamp plus a short random suffix (e.g. `20260724-143512-a3f9`), optionally prefixed with a short kebab slug of the brief. Create it.
 
 > The Playbook under `$DATA_DIR` is shared across all runs on this machine (that's intentional — it's the cross-run learning), and candidate/lesson **writes there are not locked**, so avoid two runs racing to promote/stage at the exact same moment.
 
@@ -39,19 +41,17 @@ The engine is a single RPI-style loop in one worktree — **Refine → Plan → 
    directory to copy into. Then update `SEED_VERSION` as above; the multi-version-jump note applies to
    gold too.
 3. Ensure candidate staging files exist (create empty with headers if missing): `patterns/<domain>/candidates.md` (including the two newest domains, `patterns/testing/candidates.md` and `patterns/infra/candidates.md`) and `lessons/<lens>.candidates.md`. Create `gold/` empty if it is absent — gold has no candidate file, because entries are human-written and live on capture.
-4. **Close the learning loop before this run's agents load anything:**
+4. **Say what the last runs learned that waits for a yes:**
 
    ```
-   node ${CLAUDE_PLUGIN_ROOT}/scripts/playbook.mjs --playbook-dir "$PLAYBOOK_DIR" --promote
+   node ${CLAUDE_PLUGIN_ROOT}/scripts/playbook.mjs --playbook-dir "$PLAYBOOK_DIR" --status
    ```
 
-   Deterministic, no models, under a second. It promotes every candidate seen ≥2 times into the lanes agents actually load, so **what the last run learned, this run knows.** Report it in one line only if something moved (`promoted 3 pattern(s) into the catalog`); say nothing when there's nothing to promote.
-
-   This exists because the `recurrence ≥2` half of the promotion gate was policy with no code behind it. Candidates piled up for weeks — 229 of them, 16 already past the bar — while every promoted file still held its empty seed header and every agent started from zero. Anything below the bar stays staged for `/masterdevs:playbook`, which is still the only way a one-off gets promoted.
+   No models, under a second, changes nothing. If it lists proposed candidates (seen twice or more, or behind a reported bug), say so in one line: `3 lessons wait for your yes in /masterdevs:playbook`. Do not promote them here: nothing reaches an agent without a person's yes, and how often agents repeated something is not that yes.
 
 ## Step 2 — Interview the user until the intent is settled
 
-**This is the highest-leverage step in the whole command.** Read `${CLAUDE_PLUGIN_ROOT}/references/interview.md` and follow it. It is the shared protocol — `/masterdevs:refine` runs the same one standalone.
+**This is the highest-leverage step in the whole command.** Read `${CLAUDE_PLUGIN_ROOT}/references/interview.md` and follow it. It is the shared protocol — `/masterdevs:research` runs the same one standalone.
 
 In short: skip it only if the brief is already self-contained at ~95% confidence (say so in one line if you do); otherwise open with a hypothesis and a confidence number, ask one question at a time with your guess attached, stop when you can predict the answers to your next three questions, restate in seven lines including an explicit **Out of scope** and an explicit **Verify on**, and take only an explicit yes.
 
@@ -67,9 +67,17 @@ Takes seconds and needs no models. It checks the **machine**, not the requiremen
 
 Run it here, before planning, so a bad starting state is caught before twenty minutes go into a plan written against the wrong tree.
 
+Then read which optional capabilities this repository turned on:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs config
+```
+
+Keep the `capabilities` object it prints and pass it, with `pluginRoot`, in **every** workflow call below. Exit code 2 means `.masterdevs/harness.json` is broken: show its one-line message and stop. No JSON at all means the command did not run: say so and stop. Never go on with an empty or guessed `capabilities` object.
+
 **Report warnings to the user and let them decide.** Do not fix anything yourself — rebuilding a test database or stashing someone's work can break another session that's mid-run. Show each warning with its suggested action in one line and ask whether to proceed or settle it first. If everything passes, say so in one line and move on.
 
-## Step 4 — Refine + Plan (first call, stops for approval)
+## Step 4 — Research and plan (first call, stops for approval)
 
 The workflow ships as a plain file — call it by path. It runs in the **current worktree**, so invoke `/masterdevs:feature` from the feature's worktree/branch. **Pass `args` as a real JSON object, never a stringified/escaped blob** (a stringified value reaches the script as one string and the run fails). Substitute resolved absolute paths (no `<...>` placeholders or literal `$VARS`):
 
@@ -77,15 +85,38 @@ The workflow ships as a plain file — call it by path. It runs in the **current
 Workflow({
   scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflows/feature-loop.js",
   args: { brief: "<the user's brief>", playbookDir: "<PLAYBOOK_DIR>", rosterPath: "<ROSTER_PATH>", runDir: "<RUN_DIR>",
-          intent: {outcome, user, whyNow, success, constraint, outOfScope, verifyOn} }
+          intent: {outcome, user, whyNow, success, constraint, outOfScope, verifyOn},
+          capabilities: {…}, pluginRoot: "<PLUGIN_ROOT>" }   // from Step 3
 })
 ```
 
-Pass `intent` whenever you interviewed. Refine then treats scope as settled and spends its budget researching the code instead of re-deriving what to build. Omit it only when you skipped the interview. `verifyOn` is the seventh restate line — it becomes the verification's `dataSource`, so the run can say up front whether it can actually reach the data that proves the feature works.
+Pass `intent` whenever you interviewed. Research then treats scope as settled and spends its budget researching the code instead of re-deriving what to build. Omit it only when you skipped the interview. `verifyOn` is the seventh restate line — it becomes the verification's `dataSource`, so the run can say up front whether it can actually reach the data that proves the feature works.
 
-This call runs **Refine → Plan (∥ check the success criteria) → fact-check the plan**, then **stops**. It returns either:
-- `{outcome: "needs-clarification", openQuestions, requirementsPath, criteriaIssues?}` — something must be settled before anything is built. Either Refine found a contradiction *in the code* the interview couldn't have anticipated, or (when `criteriaIssues` is present) **the success criteria themselves cannot be satisfied**: two of them contradict, or one names a target correct code can never produce — classically a number that is the *current, buggy* output. Present the questions plainly, get the user's answer, and re-run with the corrected criteria folded into the brief. Do not talk them past this; a criterion that can't be met poisons the whole run.
-- `{outcome: "awaiting-plan-approval", summary, stepCount, claimChecks, criteriaIssues, planRevised, agentFailures, dataSource, requirementsPath, planPath, outputTokens}` — the plan is ready for review. If `agentFailures` is non-empty, say which check got no answer: its silence is not a pass. `plan` in that list means the strongest model gave no plan and the fallback model wrote this one.
+The call returns a **run id** at once and notifies you when the workflow completes. Pass no other option: there is no background flag to set. The status pane opens on its own and shows the current step and the expected finish time; `/masterdevs-status` opens it if the user does not see it. **Do not post status messages while a call runs** — the pane is the status. Speak when the call returns.
+
+### Save the results — after EVERY workflow call in this skill
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs <runId> --run-dir "<RUN_DIR>"
+```
+
+It copies each agent's result out of the run's own record into `RUN_DIR` — `requirements.json`, `plan.json`, and the call's own result as `gate.json` (a stop for you) or `changes.json` (a build). It costs no model time, and it prints one line of JSON: `{written, missing, invalid, timing}`.
+
+- `invalid` non-empty → an agent's newest result did not have the shape the next step needs. Say which, and stop: do not build from an older copy.
+- Exit code 2 with "not found" → this host keeps no readable run record. Relaunch the same call with `resumeFromRunId` and `persist: true` added to `args`: finished agents replay from cache, and one small agent writes the files.
+
+These JSON files are the only copies. A person may edit one between calls; the next call reads the file, so the edit wins.
+
+Then update the run's execution record — its starting revision, checkpoints and status, kept beside those files as `execution.json`:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs record --run-dir "<RUN_DIR>" --outcome <the call's outcome>
+```
+
+### What the first call returns
+
+- `{outcome: "needs-clarification", openQuestions, assumptions, criteriaIssues?}` — something must be settled before anything is built. Each open question arrives with a `recommended` answer and a `why`: present it that way, so the user can accept in one word. Only questions where the two answers lead to **different plans** stop the run; the rest are answered with the recommended default and shown later as `assumptions`. When `criteriaIssues` is present, **the success criteria themselves cannot be satisfied**: two of them contradict, or one names a target correct code can never produce — classically a number that is the *current, buggy* output. Get the user's answer and re-run with it folded into the brief. Do not talk them past this; a criterion that can't be met poisons the whole run.
+- `{outcome: "awaiting-plan-approval", summary, stepCount, assumptions, liveCheck, planSize, claimChecks, patterns?, criteriaIssues, planRevised, agentFailures, dataSource, requirementsPath, planPath, outputTokens}` — the plan is ready. Go to Step 5.
 - `{outcome: "error", reason: "no-answer", failedAgent, notes}` — see **When a model stops answering** below.
 
 **When a model stops answering.** An agent that gets no answer from its model (most often: out of usage credits for that model) stops the run with `outcome: "error"`, `reason: "no-answer"` and the agent's name in `failedAgent`. The Plan is first retried once on a fallback model, so this reaches you only when that also failed. Tell the user in one line which step stopped and the likely cause, and quote the run log's `[<failedAgent>] failed: …` line if `/workflows` shows it. Recommend: fix the credits or switch models, then relaunch with `resumeFromRunId` (same script, same args) so finished agents replay from cache instead of re-running.
@@ -94,7 +125,20 @@ This call runs **Refine → Plan (∥ check the success criteria) → fact-check
 
 Do this **in the same sitting as the interview**. The user's attention is already here; sending them away and pulling them back costs another context load.
 
-Read `planPath` (and `requirementsPath` for context), then read `${CLAUDE_PLUGIN_ROOT}/references/reporting.md` and follow its **Plan previews** guidance. Choose the smallest useful form for this plan; sentences and diagrams are optional. Include compact decision and verification notes and a link to the full plan. Keep the full steps, resolved patterns, and acceptance criteria in the artifact. Ask the user to **approve, edit, or reject**. Human edits to `plan.md` win (the next call re-reads the file, so their edits are authoritative). Do not proceed until approved.
+Read `RUN_DIR/plan.json` (and `RUN_DIR/requirements.json` for context), then read `${CLAUDE_PLUGIN_ROOT}/references/reporting.md` and follow its **Plan previews** guidance. Choose the smallest useful form for this plan; sentences and diagrams are optional. Include compact decision and verification notes and a link to the full plan. Keep the full steps, resolved patterns, and acceptance criteria in the artifact. Ask the user to **approve, edit, or reject**. Do not proceed until approved. Silence is not an answer.
+
+**Decision review** — only when `capabilities.decisions` is true and the gate returned `decisions`. The plan names the few choices a person should judge; review those instead of the whole plan.
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/decisions.mjs sync --run-dir "<RUN_DIR>"
+```
+
+It keeps earlier answers that still hold and prints `{decisions, byClass, states, blocking, contradictions, reviewMinutes}`. When `byClass` has no `required` and no `recommended` decision and `contradictions` is empty, every decision is settled or for information: give the counts in one line and continue with the preview below. Otherwise, even when nothing blocks the build:
+
+1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/decisions.mjs page --run-dir "<RUN_DIR>"` writes `RUN_DIR/decisions.html`. Publish it with the Artifact tool with `capabilities: {db: {}}`, and publish the same file path again after each revision so the link stays the same. In chat, give one line: how many decisions need the user, the link, and "approve or change each question, press Send answers, then tell me sent".
+2. When the user says sent, read the `responses/latest` document of that artifact with `ArtifactData`, save it as `RUN_DIR/answers.json`, and run `decisions.mjs answer --run-dir "<RUN_DIR>" --file "<RUN_DIR>/answers.json" --by "<the user>"`.
+3. Act on its output. `refused` lists answers given to an older version of a decision: say which ones and ask again on the page. `revise` lists one change per line for the Architect: run the **Edit** path below with those lines as `comments`, then save the results, run `sync` and `page`, and publish again. A draft (`final: false`) changes nothing: wait for the final answers. Comments are not approvals; say them back in one line.
+4. The plan is approved when `answer` (or `decisions.mjs check`) shows no `blocking` and no `contradictions`. Then go to Step 6 without asking again.
 
 **Surface what the plan assumed but couldn't confirm.** The workflow fact-checks the plan's claims about the code before you ever see it, and returns `claimChecks`:
 
@@ -102,64 +146,118 @@ Read `planPath` (and `requirementsPath` for context), then read `${CLAUDE_PLUGIN
 - **`refuted`** — check the final verdicts: a revision attempt (`planRevised: true`) does not prove the claim was resolved. Surface any still-refuted claim and its consequence. If a correction changed the proposed design, mention the change briefly.
 - **`verified`** — a count, not a list.
 
-Also state `dataSource` in one line — what the verification will actually run against. If it says the data isn't reachable here, that's a decision the user should make now, not read about at the end. Any `criteriaIssues` that reach this point are `unverifiable` ones — say which criterion can't be proven here and what would settle it.
+Also say, in one line each, when they apply:
+
+- **`assumptions`** — what research left open, each with the answer the plan was built on. Present each with that answer as the recommendation, so the user can accept in one word or change it.
+- **`patterns`** — the repository's approved patterns the plan follows, each pinned at a version. A count for those followed as written. Each one with a `deviation` is a decision: say what departs and why, and recommend keeping the pattern unless the reason holds.
+- **`liveCheck`** — what the live check of the running feature needs. A need with status `missing` means the criteria that depend on it will end as not proven; the user decides that now.
+- **`dataSource`** — what the verification will actually run against. If it says the data isn't reachable here, that's a decision the user should make now, not read about at the end.
+- **`criteriaIssues`** — any that reach this point are `unverifiable` ones: say which criterion can't be proven here and what would settle it.
+- **`planSize.over`** — the plan is larger than agents read reliably. Recommend a cut.
+- **`agentFailures`** — say which check got no answer: its silence is not a pass. `plan` in that list means the strongest model gave no plan and the fallback model wrote this one.
+- **Where the planning time went** — one line from `timing` in `gate.json`: the three largest entries, in minutes.
+
+Then the answer:
+
+- **Approve** → Step 6.
+- **Edit** → the Architect revises its own plan. Pass each change the user asked for as one line of text:
+
+  ```
+  args: { brief, playbookDir, rosterPath, runDir, startFrom: "plan", capabilities, pluginRoot,
+          approved: { research: <manifest.research> }, comments: ["<one change>", …] }
+  ```
+
+  Get `manifest` from `node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_DIR>"`. The revised plan is fact-checked again and stops at this gate again: save its results and start this step again. A user who prefers to edit `plan.json` by hand may: the build reads that file, so the edit wins.
+- **Reject** → run `harness.mjs record --run-dir "<RUN_DIR>" --outcome cancelled`, then stop. Ask what to change in the brief.
 
 Before you hand off, ask yourself the question the rest of the run depends on: **is there anything left that a human could answer now?** After this gate the agents are on their own until they finish. If a step's guidance makes you uneasy, or a success criterion is ambiguous, or you're unsure whether something is in scope — raise it here. This is the last free moment.
 
-## Step 6 — Run the loop (second call, `startFrom: "implement"`) with 5-minute status updates
+## Step 6 — Build (`startFrom: "implement"`)
 
-On approval, resume into the Implement → Refactor → (Verify ∥ Review) → Iterate loop with the **same `runDir`**.
+**Get the manifest:**
 
-**First, pass these two inline — do not skip this.** You just read both files at the approval gate, so you already have the content; omitting them makes the workflow spawn an agent to re-read them. Measured across real runs, **53 of 54 loop invocations paid that toll** at ~69K tokens each, purely because this step was treated as optional:
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/run-artifacts.mjs --manifest --run-dir "<RUN_DIR>"
+```
 
-- **`approved`** — parse the trailing fenced ` ```json ` block from `requirementsPath` and from `planPath` (the human may have edited them at the gate; those files are authoritative) and pass them as `{refine: <requirements json>, plan: <plan json>}`.
-- **`userReviewers`** — the array in `$PLAYBOOK_DIR/rosters/reviewers.user.json`, or `[]` if the file is absent or empty.
+The manifest is `{research, plan}`, where `plan` holds the summary and each step's title and files. **Pass the manifest, never the whole plan.** The build agents read the full plan from `RUN_DIR/plan.json` themselves; sending a whole plan back through `args` was slow and failed whenever the call had to be sent twice. If the manifest command exits with an error, a hand edit broke one of the files: show the user its one-line message and stop.
 
-The fallback exists for standalone invocations that never went through this skill. If you are here, you have the data — pass it. Run it **in the background** so this session can post progress while it works:
+With `capabilities.decisions` on, run `node ${CLAUDE_PLUGIN_ROOT}/scripts/decisions.mjs check --run-dir "<RUN_DIR>"` first. Exit 1 means a decision still needs the user or two approved choices contradict: go back to Step 5. The manifest carries the approved choices to every build agent; a build sent with an open required decision returns `outcome: "blocked"`, `reason: "decisions-unresolved"`.
+
+**Mark where the build starts**, so the check after it can see exactly what the build changed:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs record --run-dir "<RUN_DIR>" --checkpoint build
+```
+
+If the manifest's plan pins patterns, check that none moved since it was approved:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/patterns.mjs pins --plan "<RUN_DIR>/plan.json"
+```
+
+Exit 1 names each pattern whose version or status changed. The plan stays as approved; tell the user which rule moved, and recommend re-planning (Step 5, Edit) when the change touches a step.
 
 ```
 Workflow({
   scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflows/feature-loop.js",
   args: { brief: "<the user's brief>", playbookDir: "<PLAYBOOK_DIR>", rosterPath: "<ROSTER_PATH>", runDir: "<RUN_DIR>",
-          startFrom: "implement", approved: {refine: {...}, plan: {...}}, userReviewers: [] },
-  run_in_background: true
+          startFrom: "implement",
+          approved: { research: <manifest.research>, plan: <manifest.plan> },
+          userReviewers: [],            // the array in $PLAYBOOK_DIR/rosters/reviewers.user.json, or [] if absent or empty
+          capabilities: {…},            // from Step 3
+          pluginRoot: "<PLUGIN_ROOT>" } // lets the run use the repository's own tools, and keep checkpoints
 })
 ```
 
-The call returns a **run id** immediately. The plugin's live status pane opens on its own and shows each agent's recent actions every five seconds; tell the user once that `/masterdevs-status` opens it if they do not see it. The pane does not replace the heartbeat. **Post a status line to this chat every ~5 minutes while the loop runs** — this cadence is a deliberate user requirement, not completion-polling:
+Always pass `approved` and `userReviewers`: omitting them makes the workflow spawn an agent to re-read what you already hold.
 
-1. Record the start time and the run id.
-2. Schedule the next check ~5 minutes out with `ScheduleWakeup` (`delaySeconds: 300`, a `reason` like "masterdevs 5-min status update", and a `prompt` that re-enters this status step for this run id).
-3. On each wakeup, run:
+When the call completes, **save the results** (Step 4). Then check that the build left the repository's protected files alone — `.masterdevs/` and the paths its `.masterdevs/harness.json` lists, such as acceptance tests:
 
-   ```
-   node ${CLAUDE_PLUGIN_ROOT}/scripts/run-status.mjs <runId>
-   ```
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/harness.mjs protected --run-dir "<RUN_DIR>" --since build --plan "<RUN_DIR>/plan.json"
+```
 
-   and post its output verbatim. It reads the live per-agent state and prints at most two lines — the timestamp and what's running now, then what the last finished agent actually found:
+Exit 1 lists each protected file the build changed that no approved plan step names.
 
-   ```
-   ⏳ 2:47 PM PDT · Verify · verify:1.0 running commands (37 steps, 14m) · 41m total
-      review:reviewer:1 → review — high in pricing.py:900: The order total multiplies each line rate by the whole billing history
-   ```
+When `capabilities.fitness` is true, run the repository's architecture rules once more on everything the build changed:
 
-   The second line is the point of the whole heartbeat: it is what lets the user stop a run that's heading somewhere wrong. A status that only says the machine is busy cannot do that.
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/fitness.mjs run --run-dir "<RUN_DIR>" --since build --out "<RUN_DIR>/fitness.json"
+```
 
-   It also flags a stall (`⚠ no progress for 23m`) — worth calling out in your own words if you see it, since that usually means an agent is stuck rather than working.
+Exit 1 names each blocking rule in `blocking`. A blocking rule is never reported as passed, whatever the build's `outcome` says: present its evidence and `remediation` as needing the user. Records with `mandatory: false` are advice; list them in one line.
 
-   **Add a sentence of your own only when you have something the script cannot see** — the run is on its second round for the same finding, or an escalation just landed that changes what the user should expect. Otherwise post the two lines and nothing else; the value here is that it stays skimmable.
+When `capabilities.structure` is true, map what the build changed for the person who reviews it:
 
-   Then re-schedule (step 2).
-4. When the run's `status` is no longer running (`completed`/`killed`) **or** its completion notification arrives, **stop the heartbeat** (`ScheduleWakeup` with `stop: true`) and go to Step 7.
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/structure.mjs diff --run-dir "<RUN_DIR>" --since build --out "<RUN_DIR>/structure"
+```
 
-If this session is closed, the 5-minute posts stop but the run keeps going — catch up via `/workflows` or the completion notification. (The quick Refine+Plan call and the approval gate are **not** wrapped in this heartbeat — only this long loop is.)
+It writes `structure.json`, `structure.html` and `structure.md` (for a pull request description). The repository's own extractors in `.masterdevs/extractors/` read the base and the head; with none, it lists files only and says so. Publish `structure.html` with the Artifact tool with `capabilities: {db: {}}` and give the link in the report. If the user sends a review from the page, read `responses/latest` with `ArtifactData`, save it as `RUN_DIR/structure/review.json`, and run `structure.mjs feedback --out "<RUN_DIR>/structure" --file "<RUN_DIR>/structure/review.json" --by "<the user>"`.
 
-When the loop returns `{outcome, iterations, changedFiles, verifyPassed, suiteGreen, verifyNeedsApproval, conflicts, escalations, punted, polishApplied, deferred, unresolvedBlocking, agentFailures, requirementsPath, planPath, outputTokens}` (or the `no-answer` stop above), these fields may need you mid-flight:
-- **`conflicts` non-empty** — the loop found revisions that clash with the requirements/plan and **stopped there**, because only a human can settle them. Present each (`finding` vs. `conflictsWith`) and ask how to resolve; on the user's decision, re-run this call with that decision in the brief. Note that the loop ended early, so remaining work may still be outstanding.
-- **`escalations` non-empty** — an agent hit something the plan didn't predict: a file not shaped as described, a missing dependency, an approach that would break existing behavior. If `outcome` is `blocked`, work stopped there. Otherwise the agent found a way forward and kept going — surface these anyway, since a human should confirm the path it chose.
-- **`impossibleCriteria` non-empty** — Verify found that a success criterion **cannot be met by correct code**: the target itself is wrong (typically a number that turns out to be the pre-fix value). The loop stopped immediately rather than throwing engineers at it. Present the criterion and what Verify found, and get a corrected criterion before re-running — **re-running with the same criteria repeats the whole cost for the same result.** This has happened: one feature spent 5.8M tokens across two full loops on criteria that were internally contradictory the entire time.
-- **`agentFailures` non-empty** — these agents got no answer from their model, so their checks did not happen (a missing review is not a clean review). The run cannot report `passed` while any are listed. Name them under **Needs you**, with the same cause and resume advice as above.
-- **`verifyNeedsApproval` non-empty** — Verify declined to run risky/destructive steps (e.g. an infra apply, an external mutation). Surface them; the user runs or authorizes them out of band.
+When `capabilities.conformance` is true, record whether the built code keeps the approved design. It reads the conformance answer the build saved in `changes.json`:
+
+```
+node ${CLAUDE_PLUGIN_ROOT}/scripts/conformance.mjs record --run-dir "<RUN_DIR>" --since build
+```
+
+Exit 1 means it does not conform, or the evidence is not enough to say. It writes `conformance.json` (every earlier result is kept), `conformance.html` and `conformance.md` to `RUN_DIR/conformance/`. Publish `conformance.html` with the Artifact tool with `capabilities: {db: {}}` and give the link in the report. If the user sends a review from the page, read `responses/latest` with `ArtifactData`, save it as `RUN_DIR/conformance/review.json`, and run `conformance.mjs feedback --run-dir "<RUN_DIR>" --file "<RUN_DIR>/conformance/review.json" --by "<the user>"`. Before a push, `conformance.mjs status --run-dir "<RUN_DIR>"` says whether a later change to the code or the design reopened a requirement. Then report (Step 7).
+
+### Fields that need you
+
+A build returns `{outcome, iterations, results, refactors, hygiene, changedFiles, verifyPassed, liveProven, liveCheckPrep, environmentIssues, suiteGreen, verifyNeedsApproval, conflicts, impossibleCriteria, escalations, punted, polishApplied, deferred, unresolvedBlocking, agentFailures, requirementsPath, planPath, outputTokens}` (or the `no-answer` stop above).
+
+- **`outcome: "passed"` means proven** — the suite passed **and** the running feature was exercised. **`not-proven`** means the tests pass and nothing else failed, but no live check ran where one was required: say so in those words, name what was missing (`liveCheckPrep.failed`, or the `missing` needs), and never report it as passed.
+- **`environmentIssues` non-empty** — the environment failed, not the code: a database or service was down, a credential was missing, the suite hung. The run stopped without sending an engineer at healthy code. Present each problem with its evidence; once it is fixed, relaunch with `resumeFromRunId`.
+- **`conflicts` non-empty** — the loop found revisions that clash with the requirements/plan and **stopped there**, because only a human can settle them. Present each (`finding` vs. `conflictsWith`) and ask how to resolve; on the user's decision, re-run this call with that decision in the brief.
+- **`escalations` non-empty** — an agent hit something the plan didn't predict. If `outcome` is `blocked`, work stopped there. Otherwise the agent found a way forward and kept going — surface these anyway, since a human should confirm the path it chose.
+- **`impossibleCriteria` non-empty** — Verify found that a success criterion **cannot be met by correct code**: the target itself is wrong. Present the criterion and what Verify found, and get a corrected criterion before re-running — **re-running with the same criteria repeats the whole cost for the same result.**
+- **`agentFailures` non-empty** — these agents got no answer from their model, so their checks did not happen (a missing review is not a clean review). The run cannot report `passed` while any are listed.
+- **`verifyNeedsApproval` non-empty** — Verify declined to run risky/destructive steps. Surface them; the user runs or authorizes them out of band.
+- **`hygiene.remaining` non-empty** — what the repository's own tools still report on the changed files. `/masterdevs:hygiene` shows it in full.
+- **`quality`** (present only when the repository turned on `quality`) — an independent check of the finished code replaced Polish: each fix batch was checked by a reviewer who did not write it, and put back when it was not accepted. `quality.needsYou` lists what still needs a person: a finding the stage could not fix, or one it escalated because the fix would change an interface, a schema, business rules or another boundary. Give each one its `decision` and a recommendation. `quality.dimensions` holds a 1–5 score per dimension with evidence: report the lowest two, and never as a pass mark.
+- **`conformance.needsYou`** (present only when the repository turned on `conformance`) — where the built code departs from the approved design, or no one could show that it keeps it, and every consequential change no plan step names. A safe fix went to a checked quality batch; these did not. For each, the choice is the user's: fix the code, change the decision (a new plan round), or, for a pattern, grant an exception. Recommend one, and default to fixing the code.
 
 ## Step 7 — Report
 
@@ -167,9 +265,12 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/reporting.md` and follow it. That file ow
 
 Feature-run specifics on top of it:
 
-- **Bottom line** is framed against the success criteria from the confirmed intent — not against `outcome: "passed"`.
-- **Needs you** draws from `conflicts`, `escalations`, `verifyNeedsApproval`, `unresolvedBlocking`, and `agentFailures`. Each gets a recommendation and a stated default.
+- **Bottom line** is framed against the success criteria from the confirmed intent — not against the `outcome` word. `not-proven` is never rounded up to "done".
+- **Needs you** draws from `conflicts`, `escalations`, `environmentIssues`, `verifyNeedsApproval`, `unresolvedBlocking`, `agentFailures`, `conformance.needsYou`, an unproven live check, and any protected file the build changed. When conformance ran, give its headline and say `insufficient` in those words: not enough evidence is never conformance. Each gets a recommendation and a stated default.
 - **For the record** covers `polishApplied` (say plainly: regression-checked, **not** re-reviewed — that trade is deliberate), `punted` (the backlog this run generated), `deferred`, and any escalations the agents resolved themselves. One line each.
 - **`suiteGreen` is the worktree fingerprint the full test suite last passed on.** It speaks only for the suite — `verifyPassed` covers the live criteria. Do not re-run the suite in this session (before a push, in a pre-push check, when asked "are the tests green?") without first recomputing the fingerprint and comparing: `IDX="$(mktemp -u)"; GIT_INDEX_FILE="$IDX" git add -A >/dev/null && GIT_INDEX_FILE="$IDX" git write-tree; rm -f "$IDX"` (leaves the worktree and real index untouched — stages into a throwaway index). Match → the suite result stands; say so instead of re-running. No match (new edits, a merge, a rebase) → a re-run is justified. A full suite is minutes of wall clock; re-running it on an unchanged tree was one of the largest measured time costs of this loop.
-- **Stats line:** wall clock, agents, `outputTokens`, artifact paths (`requirementsPath` / `planPath`), and the **interruption count** for this feature — interview and plan gate included. That last number is the metric this design optimizes, so it belongs in every report.
+- **Stats line:** wall clock, agents, `outputTokens`, `RUN_DIR`, and the **interruption count** for this feature — interview and plan gate included. That last number is the metric this design optimizes, so it belongs in every report.
+- **Decision review** (when it ran): the number of decisions a person answered and `reviewMinutes`, from `decisions.mjs check`. Those two numbers, not the plan's length, measure the review.
+- **Structural review** (when it ran): its headline lines, the link to the page, and every unit with risk `high`. Say what it could not see (`coverage.uncovered`, `coverage.failed`, `limitations`); never call a part unchanged that no extractor read.
 - Note pattern/lesson **candidates** were staged, not promoted — one clause, reviewable with `/masterdevs:playbook`.
+- **A bug found after this run is worth recording.** If the user later reports a defect in this feature, offer `/masterdevs:playbook` to record it with its type and the step that should have caught it — that record is what teaches the next run.

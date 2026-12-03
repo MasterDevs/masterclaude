@@ -1,9 +1,9 @@
 ---
-name: refine
-description: "Interview you until a vague idea becomes a settled statement of intent — outcome, user, success, constraint, and an explicit out-of-scope line — without building anything. Use when you know roughly what you want but not precisely, when you want your thinking stress-tested before committing, or to prepare a brief you'll hand to /masterdevs:feature later. Invoke as /masterdevs:refine <the rough idea>."
+name: research
+description: "Interview you until a vague idea becomes a settled statement of intent — outcome, user, success, constraint, and an explicit out-of-scope line — without building anything. Use when you know roughly what you want but not precisely, when you want your thinking stress-tested before committing, or to prepare a brief you'll hand to /masterdevs:feature later. Invoke as /masterdevs:research <the rough idea>."
 ---
 
-# /masterdevs:refine — settle the intent, build nothing
+# /masterdevs:research — settle the intent, build nothing
 
 The interview from the feature loop, on its own. Produces one artifact: a confirmed statement of intent.
 No plan, no code.

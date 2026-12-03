@@ -26,7 +26,7 @@ send a test run to the production repository.
 
 - A **gold entry** is eligible the moment it exists — a human captured it, and that is its gate.
 - A **pattern or lesson** must already be **promoted**. A candidate is not eligible: it has not passed
-  the recurrence-or-confirmation gate, and `$masterdevs-playbook` is where that happens.
+  a person's approval, and `$masterdevs-playbook` is where that happens.
 
 ## 2. Stage a copy — never the original
 

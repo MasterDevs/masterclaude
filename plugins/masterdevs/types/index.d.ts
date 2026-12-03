@@ -1,13 +1,5 @@
 // The status pane's session state (hooks/register.js). Held by the host, so a hot reload keeps it.
 
-export type MasterdevsActivity = {
-  id: string
-  seq: number
-  text: string
-  state: 'started' | 'sampled' | 'done' | 'failed' | 'denied'
-  at?: number // when the line first appeared, epoch ms
-}
-
 // Which plan step (or fix) a build agent said it is on, by agent id.
 export type MasterdevsProgress = { kind: 'step' | 'fix'; step: number; of: number; title: string }
 
@@ -27,13 +19,10 @@ declare module 'claude-code' {
   interface PluginState {
     masterdevs: {
       view: MasterdevsView
-      tails: Record<string, MasterdevsActivity[]>
-      samples: Record<string, MasterdevsActivity[]>
       dismissed: boolean
       autoOpened: string | null
       hint: boolean
       session: string
-      transcript: { sessionId: string; path: string } | null
       launches: string[]
       progress: Record<string, MasterdevsProgress>
       autoClosed: string | null

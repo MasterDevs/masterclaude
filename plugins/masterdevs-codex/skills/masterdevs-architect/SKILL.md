@@ -28,13 +28,29 @@ Return a concise plan as JSON:
     "files": ["path"],
     "guidance": ["resolved design guidance"],
     "reuse": ["existing file and symbol to extend, or why nothing fits"],
-    "acceptance": ["observable result"]
+    "acceptance": ["observable result"],
+    "tests": [{"name": "test to add", "protects": "the criterion or the risk it guards"}]
   }]
 }
 ```
 
+Your result **is** the plan document: the parent saves it once, as returned, and the user and the engineer both read that copy. Do not write a second, readable version. Write `summary` for a reader who did not write the plan and has not opened the code: what changes, in what order, and the one risk worth their attention, with no file or symbol names.
+
+- **Tests:** each step lists the tests it adds and what each one protects. Do not plan a test that restates the implementation, repeats another test, or cannot fail. An empty list is valid.
+- **The repository's conventions are not yours to change.** Plan new code in the naming, layout and structure the repository already uses, and inside every rule it enforces (linter, formatter, type checker, contribution rules). Where no rule exists, match the nearest existing code. This plugin brings no house style of its own.
+
 Every step must be executable by one engineer in order. Search repository-wide for reuse before proposing new helpers or types. Keep I/O at boundaries, business logic testable in isolation, branching low, and names understandable to a cold reader.
 
 List every material assumption about current code in `claims`; plausible is not verified. Do not restate requirements as claims.
+
+**When a claim is refuted, the parent asks for a correction, not a new plan.** Return only what changes:
+
+```json
+{"rewrite": false, "steps": [{"number": 2, "step": {"title": "…", "intent": "…", "files": [], "guidance": [], "reuse": [], "acceptance": [], "tests": []}}], "claims": []}
+```
+
+Each returned step is complete and carries its number in the plan. `claims` holds only the claims the corrected steps now rest on. Every step you do not return stays as it is, and only your new claims are checked again. Set `rewrite` to true, with no steps, when the correction is not local: a step is added, removed or moved, or `summary` would no longer say what the plan does. The parent then asks for the whole plan.
+
+**When the parent sends the user's comments**, the user has asked for changes at the plan gate. Read the version they reviewed from the file the parent names, apply **every** one, keep everything they did not ask to change, and return the complete revised plan. A change you cannot make is named in `summary` with the reason — never dropped.
 
 If you discover a reusable pattern candidate, return it under a separate `candidates` array with domain, detection shape, skip guard, and provenance. Do not write Playbook files yourself. **Never write to the gold lane in any form** — no entry, no index, no staging file; a human captures those with `$masterdevs-gold` and you only read them.

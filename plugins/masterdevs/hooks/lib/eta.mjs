@@ -11,17 +11,17 @@
 // labels, results or brief. Reading other sessions' records for this is the one place the pane looks
 // outside its own session, and it takes nothing from them that could be shown.
 
-import { agentsOf, lifecycle } from './run-status.mjs'
+import { agentsOf, lifecycle, OLD_PHASE } from './run-status.mjs'
 import { slim } from './run-source.mjs'
 
 export const MIN_RUNS = 3
 export const MAX_RUNS = 60
 
-// The feature skill calls the loop twice: Refine → Plan stops for approval ('plan'), then the build
+// The feature skill calls the loop twice: Research → Plan stops for approval ('plan'), then the build
 // ('build'). Their lengths differ by an order of magnitude, so each is estimated only from its own kind.
 export function kindOf(d) {
   const labels = agentsOf(d).map((a) => String(a.label || ''))
-  if (labels.includes('refine')) return 'plan'
+  if (labels.includes('research')) return 'plan'
   if (labels.some((l) => /^implement:\d+$/.test(l))) return 'build'
   return null
 }
@@ -42,7 +42,7 @@ export function phaseStarts(d) {
 
 // A finished run worth learning from: it ran to its normal end (not killed, failed, or stopped early).
 // Runs that stopped early (a question for the user, a dead end) would pull the estimate short.
-const USABLE = new Set(['awaiting-plan-approval', 'passed', 'needs-attention'])
+const USABLE = new Set(['awaiting-plan-approval', 'passed', 'not-proven', 'needs-attention'])
 export function runSpans(d) {
   if (!d || d.workflowName !== 'masterdevs-feature-loop' || d.status !== 'completed') return null
   const outcome = lifecycle(d).outcome
@@ -108,9 +108,11 @@ export function estimate(history, d, now) {
   const phase = live[0]?.phaseTitle || agentsOf(d).at(-1)?.phaseTitle || null
   const from = phase ? starts[phase] : null
   if (!kind || !from) return { kind, n: 0, at: null, reason: 'phase start unknown' }
+  // A run saved in the history before the rename has its first phase under the old name.
+  const startOf = (h) => h.phases?.[phase] ?? (phase === 'Research' ? h.phases?.[OLD_PHASE] : undefined)
   const spans = (Array.isArray(history) ? history : [])
-    .filter((h) => h.kind === kind && Number.isFinite(h.phases?.[phase]) && h.end > h.phases[phase])
-    .map((h) => h.end - h.phases[phase])
+    .filter((h) => h.kind === kind && Number.isFinite(startOf(h)) && h.end > startOf(h))
+    .map((h) => h.end - startOf(h))
     .sort((a, b) => a - b)
   if (spans.length < MIN_RUNS) return { kind, n: spans.length, at: null, reason: 'too few timed past runs' }
   const at = from + rank(spans, 0.5)

@@ -1,6 +1,6 @@
 # The interview protocol
 
-Shared by `/masterdevs:feature` (as its first step) and `/masterdevs:refine` (standalone). Both load this
+Shared by `/masterdevs:feature` (as its first step) and `/masterdevs:research` (standalone). Both load this
 file rather than carrying their own copy — one protocol, one place to improve it.
 
 **Why this exists.** Everything after the plan gate runs unattended; that is the point of the tool. The

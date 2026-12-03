@@ -56,7 +56,7 @@ Measured by mutation testing — deliberately breaking the loop and checking the
 | Move the verify-fix inside the parallel block (concurrency hazard) | caught |
 | Make an escalation halt the run | caught |
 | Ship post-verify fixes unreviewed | caught |
-| Ignore the confirmed intent in Refine | caught |
+| Ignore the confirmed intent in Research | caught |
 | Drop the `soWhat` rule from the reviewer prompt | caught |
 | Remove `soWhat` from the schemas | caught |
 | Always claim verify passed | caught |

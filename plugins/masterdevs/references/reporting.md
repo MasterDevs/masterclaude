@@ -89,6 +89,8 @@ Then one closing line of run stats.
 - **Don't narrate the process.** How many rounds ran, which agent found what, how the plan was revised —
   none of it changes a decision. One line in section 3 at most.
 - **Say which results are confirmed** (tests ran, here's the output) versus asserted.
+- **Silence is not an answer.** A run whose tests pass but whose running feature was never
+  exercised is **not proven** — say it in those words, and never as "passed" or "done".
 
 ## The altitude test
 

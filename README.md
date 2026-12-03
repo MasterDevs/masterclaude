@@ -45,13 +45,13 @@ Attention moved from *after* the handoff to *before* it. See [`evals/BASELINE.md
 brief
   → Interview     ── you're here ────────────────────────────
   → Preflight        one question at a time, each with a guess
-  → Refine           attached. Restate. Explicit yes.
+  → Research         attached. Restate. Explicit yes.
   → Plan             Then: is this checkout fit to work in, and
   → Fact-check       does the plan's story about the code hold?
   → [ you approve ]
   ──────────────────────────────── run goes dark ────────────
   → Implement     build the plan in one pass, tests alongside
-  → Refactor      clean up what the implementation introduced
+  → Refactor      clean up; run the repository's own tools
   → Verify ∥ Review   concurrently — both read-only
   → Iterate       another round ONLY for critical/high findings
   → Polish        batched minor fixes, applied once
@@ -59,14 +59,18 @@ brief
 
 Each phase runs in a **fresh context** seeded only by the previous phase's terse artifact, so no agent inherits another's token bloat.
 
+A run reports `passed` only when the running feature was exercised; tests alone give `not-proven`.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `/masterdevs:feature <brief>` | The whole loop. Interviews, plans, stops for approval, then builds unattended. |
-| `/masterdevs:refine <idea>` | Just the interview — turns a fuzzy idea into settled intent. Builds nothing. |
+| `/masterdevs:research <idea>` | Just the interview — turns a fuzzy idea into settled intent. Builds nothing. |
 | `/masterdevs:plan <ask>` | Just the design — a plan to argue with. Builds nothing. |
 | `/masterdevs:review` | Just the review panel over your current diff. No plan or loop needed. |
+| `/masterdevs:maintain` | Pay down accumulated debt apart from feature work: one small, checked, low-risk change at a time, paused when reviewers are busy. |
+| `/masterdevs:hygiene` | Run the repository's own lint, format, type and complexity tools on the files you changed. Never changes logic or weakens a test. |
 | `/masterdevs:playbook` | Curate what the agents have learned — promote, reject, or prune. |
 | `/masterdevs:roster` | Register a specialist reviewer into the review panel. |
 | `/masterdevs:gold` | Capture a curated example of good code, an abstraction, or a design — and send it to the public repo, your team's repo, or just this machine. The only way entries get there. |
@@ -85,7 +89,7 @@ Each phase runs in a **fresh context** seeded only by the previous phase's terse
 >
 > ✅ Editing a tax rate makes that invoice recalculate from scratch on every view, permanently — no wrong numbers, just slow. *Recommend: follow-up ticket, don't hold the PR.*
 
-**It learns.** Agents stage patterns and lessons they discover; anything seen twice is promoted automatically into the knowledge every future agent loads. Nothing reaches that lane without recurrence or your explicit confirmation. Alongside it, curated **examples** — code, abstractions, and designs worth copying — are captured by hand rather than learned, so the two mechanisms stay distinct: one earns its place by recurring, the other because you picked it.
+**It learns.** Agents stage patterns and lessons they discover; anything seen twice is proposed to you, and you approve what every future agent loads. Nothing reaches that lane without your yes. Alongside it, curated **examples** — code, abstractions, and designs worth copying — are captured by hand, and a repository can keep its own **approved patterns** in `.masterdevs/patterns/`, committed with its code.
 
 ## Requirements
 
