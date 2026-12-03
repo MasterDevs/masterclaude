@@ -4,6 +4,14 @@ Notable changes to `masterdevs`. Format follows [Keep a Changelog](https://keepa
 versioning is [semver](https://semver.org/), pre-1.0 — **minor versions may break interfaces** (schemas
 gain required fields, result fields change meaning). Pin a version if that matters to you.
 
+## [0.18.0](https://github.com/MasterDevs/masterclaude/compare/v0.17.0...v0.18.0) (2026-12-03)
+
+
+### Added
+
+* add a decision review page and optional feature loop capabilities ([#12](https://github.com/MasterDevs/masterclaude/issues/12)) ([9589d3d](https://github.com/MasterDevs/masterclaude/commit/9589d3d0b986d3442f137eff79d17e83c8b6f54e))
+* toggle the status pane from a button or /masterdevs-status ([#10](https://github.com/MasterDevs/masterclaude/issues/10)) ([c135eae](https://github.com/MasterDevs/masterclaude/commit/c135eae0d8d86dea8be4a3a7d209ed2f5cca169a))
+
 ## [0.17.0](https://github.com/MasterDevs/masterclaude/compare/v0.16.0...v0.17.0) (2026-10-09)
 
 
